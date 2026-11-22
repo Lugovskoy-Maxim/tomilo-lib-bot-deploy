@@ -126,10 +126,9 @@ API MAX и не принимает webhook, поэтому отдельный д
 и `MAX_PERSONAL_NOTIFICATIONS_PER_RUN`.
 
 Также бот один раз в московские сутки размещает пост о приложении для Android
-(Alpha-тест в Google Play, RuStore и GitHub Releases). Карточка `assets/android-alpha-promo.png`
-сопровождается двумя кнопками: вступить в Google-группу, затем стать тестером.
-Обе ссылки нужно открыть под одним Google-аккаунтом; доступность новой версии зависит от одобрения Google.
-Ссылки задаются через `ANDROID_TEST_GROUP_URL` и `ANDROID_TEST_PLAY_URL`.
+с карточкой `assets/android-release-promo.png` и ссылками на Google Play, RuStore и APK
+в GitHub Releases. Ссылки переопределяются через `GOOGLE_PLAY_URL`, `RUSTORE_URL`
+и `GITHUB_RELEASES_URL`.
 Пост о поддержке проекта публикуется не чаще
 одного раза в сутки и уступает очередь обновлениям тайтлов. Параметры `NOTIFY_DAILY_APP_PROMO` и
 `NOTIFY_DAILY_SUPPORT` включают их, а `SUPPORT_PROMO_INTERVAL_MINUTES`

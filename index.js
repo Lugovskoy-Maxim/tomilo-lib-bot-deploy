@@ -13,6 +13,7 @@ const { apiFetch, runPersonalNotifications } = require("./personal-notifications
 const { runReportNotifications } = require("./report-notifications");
 const { isMaxEnabled, sendOrEditMaxMessage } = require("./max");
 const { waitForMessageSlot } = require("./message-rate-limiter");
+const androidReleasePromo = require("./android-release-promo");
 const ImageGenerator = require("./image-generator");
 const { downloadCover } = require("./cover-source");
 const MonthlyLeadersCard = require('./monthly-leaders-card');
@@ -250,30 +251,21 @@ async function runDailyPromotions(state) {
   let sentAny = false;
   if (!state.dailyPromotions) state.dailyPromotions = {};
 
-  if (config.notifyDailyAppPromo && state.dailyPromotions.app !== today) {
-    const text = [
-      '<b>📱 Тестируй Tomilo Lib для Android</b>', '',
-      'Приглашаем в Alpha-тест приложения. Помоги сделать чтение удобнее: попробуй приложение и расскажи о найденных ошибках в нашем Telegram-сообществе.', '',
-      '1. Вступи в группу тестеров Google.',
-      '2. Стань тестером в Google Play.', '',
-      'Открой обе ссылки под одним Google-аккаунтом. Если новая версия ещё недоступна, дождись одобрения Google.', '',
-      'Также приложение можно установить из RuStore или скачать APK с GitHub.',
-    ].join('\n');
-    const buttons = [
-      { text: '1. Вступить в группу тестеров ↗', url: config.androidTestGroupUrl },
-      { text: '2. Стать тестером в Google Play ↗', url: config.androidTestPlayUrl },
-      { text: 'Скачать в RuStore ↗', url: config.rustoreUrl },
-      { text: 'APK в GitHub Releases ↗', url: config.githubReleasesUrl },
-    ];
-    await sendPromoWithLocalImage('android-alpha-promo.png', text, {
+  if (config.notifyDailyAppPromo && state.dailyPromotions.androidRelease !== today) {
+    const { text, imageName } = androidReleasePromo;
+    const buttons = androidReleasePromo.androidReleaseButtons(config);
+    const message = await sendPromoWithLocalImage(imageName, text, {
       parse_mode: 'HTML',
       ...dailyPromoButtons(buttons),
     });
+    if (message?.message_id) {
+      state.dailyPromotions.androidReleaseMessageId = message.message_id;
+    }
     await sendMaxBroadcast(text, undefined, buttons);
-    state.dailyPromotions.app = today;
+    state.dailyPromotions.androidRelease = today;
     saveState(config.statePath, state);
     sentAny = true;
-    console.log('Posted daily Android app promo');
+    console.log('Posted daily Android release promo');
   }
 
   const hiddenChaptersGuideWaitMs = Math.max(
