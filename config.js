@@ -184,7 +184,6 @@ module.exports = {
   /** Небольшая доля постов остаётся без реакции, чтобы канал выглядел естественно. */
   postReactionSkipPercent: parseBoundedInt(process.env.POST_REACTION_SKIP_PERCENT, 15, 0, 90),
   rustoreUrl: process.env.RUSTORE_URL || 'https://www.rustore.ru/catalog/app/ru.tomilo.lib.mobile',
-  githubReleasesUrl: process.env.GITHUB_RELEASES_URL || 'https://github.com/Lugovskoy-Maxim/tomilo-lib-android/releases',
   googlePlayUrl: process.env.GOOGLE_PLAY_URL || 'https://play.google.com/store/apps/details?id=ru.tomilolib.mobile&hl=ru',
   donateUrl: (process.env.DONATE_URL || '').trim(),
   donateUrlTbank: (process.env.DONATE_URL_TBANK || '').trim(),

@@ -126,9 +126,8 @@ API MAX и не принимает webhook, поэтому отдельный д
 и `MAX_PERSONAL_NOTIFICATIONS_PER_RUN`.
 
 Также бот один раз в московские сутки размещает пост о приложении для Android
-с карточкой `assets/android-release-promo.png` и ссылками на Google Play, RuStore и APK
-в GitHub Releases. Ссылки переопределяются через `GOOGLE_PLAY_URL`, `RUSTORE_URL`
-и `GITHUB_RELEASES_URL`.
+с карточкой `assets/android-release-promo.png` и ссылками на Google Play и RuStore.
+Ссылки переопределяются через `GOOGLE_PLAY_URL` и `RUSTORE_URL`.
 Пост о поддержке проекта публикуется не чаще
 одного раза в сутки и уступает очередь обновлениям тайтлов. Параметры `NOTIFY_DAILY_APP_PROMO` и
 `NOTIFY_DAILY_SUPPORT` включают их, а `SUPPORT_PROMO_INTERVAL_MINUTES`
