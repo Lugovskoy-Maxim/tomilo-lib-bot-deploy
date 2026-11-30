@@ -1083,27 +1083,22 @@ async function runAnimeNotifications(state) {
       };
       const poster = row.poster ? await fetchImageBufferFromUrls(getImageUrls({ coverImage: row.poster })) : null;
       let photoPayload = poster;
-      let isMangaCard = false;
-      if (poster) {
-        try {
-          photoPayload = await generateAnimeUpdateCard({
-            poster,
-            title: row.titleName,
-            episodeNumber: row.episodeNumber,
-            episodeName: row.episodeName,
-            sourceLabel: row.sourceLabel,
-          });
-          isMangaCard = true;
-        } catch (error) {
-          console.warn('Anime manga-style card failed; using poster:', error.message);
-        }
+      let generatedCard = false;
+      try {
+        photoPayload = await generateAnimeUpdateCard({
+          poster, title: row.titleName, episodeNumber: row.episodeNumber,
+          episodeName: row.episodeName, sourceLabel: row.sourceLabel,
+        });
+        generatedCard = true;
+      } catch (error) {
+        console.warn('Не удалось создать карточку серии:', error.message);
       }
       await sendPhotoOrMessage({
         photoPayload,
         text,
         opts,
         chatId: config.telegramAnimeChatId,
-        fileOpts: isMangaCard ? { filename: 'anime-update.jpg', contentType: 'image/jpeg' } : undefined,
+        fileOpts: generatedCard ? { filename: 'anime-update.jpg', contentType: 'image/jpeg' } : undefined,
       });
       state.notifiedAnimeEpisodes[key] = Date.now();
       saveState(config.statePath, state);

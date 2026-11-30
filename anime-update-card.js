@@ -64,11 +64,19 @@ async function generateAnimeUpdateCard({ poster, title, episodeNumber, episodeNa
   ctx.beginPath();
   ctx.roundRect(14, 14, 420, HEIGHT - 28, 30);
   ctx.clip();
+  let image;
   if (poster) {
-    const posterBytes = await sharp(poster).rotate().resize(840, 1260, { fit: 'cover', position: 'centre' })
-      .normalize().jpeg({ quality: 90 }).toBuffer();
-    const image = await loadImage(posterBytes);
-    const scale = Math.max(420 / image.width, (HEIGHT - 28) / image.height);
+    try {
+      const bytes = await sharp(poster).rotate().resize(840, 1204, {
+        fit: 'inside', withoutEnlargement: true,
+      }).png().toBuffer();
+      image = await loadImage(bytes);
+    } catch { /* Missing or damaged artwork uses the illustrated fallback. */ }
+  }
+  if (image) {
+    ctx.fillStyle = '#171d36';
+    ctx.fillRect(14, 14, 420, HEIGHT - 28);
+    const scale = Math.min(420 / image.width, (HEIGHT - 28) / image.height);
     const width = image.width * scale;
     const height = image.height * scale;
     ctx.drawImage(image, 14 + (420 - width) / 2, 14 + (HEIGHT - 28 - height) / 2, width, height);
@@ -161,7 +169,7 @@ async function generateAnimeUpdateCard({ poster, title, episodeNumber, episodeNa
   ctx.beginPath();
   ctx.roundRect(3, 3, WIDTH - 6, HEIGHT - 6, 32);
   ctx.stroke();
-  return canvas.toBuffer('image/jpeg', { quality: 90 });
+  return canvas.toBuffer('image/jpeg', { quality: 0.9 });
 }
 
 module.exports = { generateAnimeUpdateCard };
