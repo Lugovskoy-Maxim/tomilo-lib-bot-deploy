@@ -7,6 +7,7 @@ const config = require('./config');
 class EnhancedCover {
   constructor() {
     this.generator = new ImageGenerator({
+    cardTheme: config.cardTheme,
       siteName: 'Tomilo Lib',
       siteUrl: config.siteUrl,
       // Можно добавить logoPath: path.join(__dirname, 'assets/logo.png')
@@ -26,6 +27,7 @@ class EnhancedCover {
         name: titleInfo.name || 'Без названия',
         coverImage: originalCoverBuffer ? `data:image/jpeg;base64,${originalCoverBuffer.toString('base64')}` : null,
         type: titleInfo.type,
+        ageLimit: titleInfo.ageLimit,
         releaseYear: titleInfo.releaseYear,
         status: titleInfo.status,
         genres: Array.isArray(titleInfo.genres) ? titleInfo.genres : [],

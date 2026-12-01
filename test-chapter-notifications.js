@@ -39,8 +39,8 @@ test('same message, cover and buttons go to both chats; thread only in second', 
 test('later chapters update captions of generated-cover posts in both chats', async () => {
   const { args, calls, state } = fixture();
   await syncChapterMessages(args); calls.length = 0;
-  await syncChapterMessages({ ...args, text: 'Chapters 1–2', chapters: [{ chapterNumber: 1 }, { chapterNumber: 2 }] });
-  assert.deepEqual(calls.map((call) => call[0]), ['caption', 'caption']);
+  await syncChapterMessages({ ...args, photoPayload: Buffer.from('new card'), text: 'Chapters 1–2', chapters: [{ chapterNumber: 1 }, { chapterNumber: 2 }] });
+  assert.deepEqual(calls.map((call) => call[0]), ['media', 'media']);
   assert.deepEqual(calls.map((call) => call[2].message_id), [11, 12]);
   assert.equal(dailyChapterMessages(state, 'title', args.today, destinations).length, 2);
 });
@@ -68,7 +68,7 @@ test('old topic state is edited and primary chat receives a copy', async () => {
   const { args, calls, state } = fixture();
   state.titleMessages.title = { chatId: '-2', messageId: 9, date: args.today, hasPhoto: true, chapters: [{ chapterNumber: 1 }] };
   await syncChapterMessages(args);
-  assert.deepEqual(calls.map((call) => call[0]), ['send', 'caption']);
+  assert.deepEqual(calls.map((call) => call[0]), ['send', 'media']);
   assert.equal(calls[1][2].message_id, 9);
 });
 

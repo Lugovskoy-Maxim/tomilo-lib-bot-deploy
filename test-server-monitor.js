@@ -89,3 +89,29 @@ test('stale host data is distinct from measured pressure; container memory is ne
   assert.equal(checks.find(c => c.key === 'disk').ok, false);
   assert.equal(checks.find(c => c.key === 'swap').ok, true);
 });
+
+test('summary includes active users and zero bots', async t => {
+  const f = fixture(t);
+  f.config.securityMetricsPath = path.join(path.dirname(f.config.monitorStatePath), 'ssh.json');
+  fs.writeFileSync(f.config.securityMetricsPath, JSON.stringify({
+    at: f.deps.now() / 1000, online: { users: 12, bots: 0, windowMinutes: 30 },
+  }));
+  await f.monitor.tick();
+  assert.match(f.calls.at(-1).text, /Онлайн за 30 мин: пользователей 12 · ботов 0/);
+});
+
+test('private summary distinguishes SSH failures, active bans and stale data', async t => {
+  const f = fixture(t);
+  f.config.securityMetricsPath = path.join(path.dirname(f.config.monitorStatePath), 'ssh.json');
+  fs.writeFileSync(f.config.securityMetricsPath, JSON.stringify({
+    at: f.deps.now() / 1000, passwords: { count: 2, sources: [['192.0.2.1', 2]] },
+    bans: { count: 0, ips: [] },
+  }));
+  await f.monitor.tick();
+  assert.match(f.calls.at(-1).text, /паролю за час: 2/);
+  assert.match(f.calls.at(-1).text, /192\.0\.2\.1 \(×2\)/);
+  assert.match(f.calls.at(-1).text, /Заблокировано IP \(sshd\): 0/);
+  f.advance(3600000);
+  await f.monitor.tick();
+  assert.match(f.calls.at(-1).text, /SSH и Fail2ban: нет свежих данных/);
+});

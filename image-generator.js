@@ -4,6 +4,23 @@ const { createCanvas, loadImage, registerFont } = require('canvas');
 const fs = require('fs');
 const path = require('path');
 
+const opentype = require('opentype.js');
+const posterFont = weight => opentype.loadSync(path.join(__dirname, 'fonts', `Exo2-${weight}.ttf`));
+const displayFace = posterFont(900);
+const titleFace = posterFont(700);
+
+function drawPosterType(ctx, face, text, x, y, size, maxWidth, stroke = false) {
+  const shape = face.getPath(text, 0, 0, size);
+  shape.fill = stroke ? null : ctx.fillStyle;
+  shape.stroke = stroke ? ctx.strokeStyle : null;
+  shape.strokeWidth = ctx.lineWidth;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(Math.min(1, maxWidth / (face.getAdvanceWidth(text, size) || 1)), 1);
+  shape.draw(ctx);
+  ctx.restore();
+}
+
 /**
  * Генератор изображений для обложек тайтлов с информацией о сайте
  */
@@ -26,6 +43,7 @@ class ImageGenerator {
 
     // Попробуем зарегистрировать шрифты, если они есть
     this.registerAvailableFonts();
+
   }
 
   /**
@@ -63,127 +81,177 @@ class ImageGenerator {
    * @returns {Promise<Buffer>} Буфер изображения
    */
   async generateTitleCover(titleInfo) {
-    const { width, height, backgroundColor, primaryColor, secondaryColor, accentColor, fontFamily } = this.options;
+    const { width, height, fontFamily } = this.options;
     const canvas = createCanvas(width, height);
     const ctx = canvas.getContext('2d');
+    ctx.scale(width / 1200, height / 630);
+    const dark = this.options.cardTheme === 'dark';
+    const paper = dark ? '#141924' : '#fff3de';
+    const ink = dark ? '#fff7e6' : '#251b22';
+    ctx.fillStyle = paper;
+    ctx.fillRect(0, 0, 1200, 630);
 
-    // Многослойный фирменный градиент: глубокий синий слева плавно уходит
-    // в цвет карточки у обложки справа.
-    const baseGradient = ctx.createLinearGradient(0, 0, width, height);
-    baseGradient.addColorStop(0, '#0b1220');
-    baseGradient.addColorStop(0.48, '#172554');
-    baseGradient.addColorStop(0.72, backgroundColor);
-    baseGradient.addColorStop(1, '#0f172a');
-    ctx.fillStyle = baseGradient;
-    ctx.fillRect(0, 0, width, height);
-    const blueGlow = ctx.createRadialGradient(210, 70, 0, 210, 70, 720);
-    blueGlow.addColorStop(0, 'rgba(59, 130, 246, 0.34)');
-    blueGlow.addColorStop(0.58, 'rgba(30, 64, 175, 0.12)');
-    blueGlow.addColorStop(1, 'rgba(15, 23, 42, 0)');
-    ctx.fillStyle = blueGlow;
-    ctx.fillRect(0, 0, width, height);
-    const violetGlow = ctx.createRadialGradient(680, 610, 0, 680, 610, 520);
-    violetGlow.addColorStop(0, 'rgba(139, 92, 246, 0.20)');
-    violetGlow.addColorStop(1, 'rgba(139, 92, 246, 0)');
-    ctx.fillStyle = violetGlow;
-    ctx.fillRect(0, 0, width, height);
-
-    let coverImage = null;
-    try {
-      if (titleInfo.coverImage) coverImage = await this.loadSourceImage(titleInfo.coverImage);
-    } catch (err) {
-      console.warn('Не удалось загрузить обложку:', err.message);
-      // Do not cache a successful-looking card when a supplied cover failed to decode.
-      throw err;
+    const adult = parseInt(titleInfo.ageLimit, 10) >= 18;
+    const brand = adult ? 'nsfw' : 'lib';
+    const logoFile = path.join(__dirname, 'assets', `tomilo-${brand}-wordmark.svg`);
+    let logoSvg = fs.readFileSync(logoFile, 'utf8');
+    if (dark) {
+      logoSvg = logoSvg.replaceAll('#332F28', '#FFF6DE').replace('<svg ', '<svg color="#FFF6DE" ');
+      if (adult) logoSvg = logoSvg.replace('<path d=', '<path fill="currentColor" d=');
     }
-
-    // Обложка тайтла занимает правую часть, без искажения пропорций.
-    const coverX = 560;
-    const coverWidth = width - coverX;
-    if (coverImage) this.drawFadedCover(ctx, coverImage, coverX, 0, coverWidth, height);
-    else {
-      const fallbackGradient = ctx.createLinearGradient(coverX, 0, width, height);
-      fallbackGradient.addColorStop(0, '#1e3a8a');
-      fallbackGradient.addColorStop(1, '#5b21b6');
-      ctx.fillStyle = fallbackGradient;
-      ctx.fillRect(coverX, 0, coverWidth, height);
-      const fallbackGlow = ctx.createRadialGradient(width * 0.8, height * 0.28, 0, width * 0.8, height * 0.28, 330);
-      fallbackGlow.addColorStop(0, 'rgba(196, 181, 253, 0.42)');
-      fallbackGlow.addColorStop(1, 'rgba(196, 181, 253, 0)');
-      ctx.fillStyle = fallbackGlow;
-      ctx.fillRect(coverX, 0, coverWidth, height);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.13)';
-      ctx.lineWidth = 2;
-      for (let offset = -height; offset < coverWidth; offset += 70) {
+    const logo = await loadImage(await sharp(Buffer.from(logoSvg)).resize({ height: 40 }).png().toBuffer());
+    const cover = titleInfo.coverImage ? await this.loadSourceImage(titleInfo.coverImage) : null;
+    const accent = dark ? (adult ? '#ff64ac' : '#ff8756') : (adult ? '#b62160' : '#cb4933');
+    if (cover) {
+      // Extend the artwork behind the angled paper panel without stretching it.
+      const scale = Math.max(590 / cover.width, 630 / cover.height);
+      const w = cover.width * scale;
+      const h = cover.height * scale;
+      ctx.drawImage(cover, 610 + (590 - w) / 2, -(h - 630) * 0.18, w, h);
+    }
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(765, 0);
+    ctx.lineTo(637, 630);
+    ctx.lineTo(0, 630);
+    ctx.closePath();
+    ctx.fillStyle = paper;
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    // Screen-print dots fade into the paper along the diagonal trim.
+    ctx.fillStyle = accent;
+    ctx.globalAlpha = dark ? 0.48 : 0.36;
+    for (let y = 0; y < 630; y += 12) {
+      const edge = 765 - y * 128 / 630;
+      for (let column = 0; column < 10; column++) {
         ctx.beginPath();
-        ctx.moveTo(coverX + offset, height);
-        ctx.lineTo(coverX + offset + height, 0);
-        ctx.stroke();
+        ctx.arc(edge - column * 11, y + (column % 2) * 5, (10 - column) * 0.36, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
-
-    const logo = await this.loadLogo();
-    const logoSize = 74;
-    if (logo) ctx.drawImage(logo, 54, 46, logoSize, logoSize);
-    ctx.font = `600 30px "${fontFamily}"`;
-    ctx.fillStyle = secondaryColor;
-    this.drawTextShadow(ctx, this.options.siteName, 148, 92, 'rgba(2, 6, 23, 0.30)', 4);
-
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
-    ctx.font = `700 21px "${fontFamily}"`;
-    ctx.fillText('НОВАЯ ГЛАВА', 58, 205);
-    ctx.fillStyle = 'rgba(167, 139, 250, 0.88)';
-    ctx.fillRect(58, 220, 68, 4);
-
-    ctx.textAlign = 'left';
-    ctx.font = `700 54px "${fontFamily}"`;
-    ctx.fillStyle = '#f8fafc';
-    ctx.shadowColor = 'rgba(2, 6, 23, 0.45)';
-    ctx.shadowBlur = 9;
-    ctx.shadowOffsetY = 3;
-    const titleBottom = this.drawWrappedText(ctx, titleInfo.name || 'Без названия', 58, 286, 600, 64, 3);
-    ctx.shadowColor = 'transparent';
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
-
-    const chapterNumber = titleInfo.chapterNumber ?? titleInfo.latestChapter ?? titleInfo.chapter;
-    const chapterLabel = chapterNumber != null ? `Глава ${chapterNumber}` : 'Новая глава';
-    const chapterY = Math.min(titleBottom + 100, 548);
-    ctx.font = `700 50px "${fontFamily}"`;
-    const chapterWidth = ctx.measureText(chapterLabel).width + 48;
-    this.drawRoundedRect(ctx, 42, chapterY - 56, chapterWidth, 72, 18);
-    ctx.fillStyle = 'rgba(139, 92, 246, 0.22)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(196, 181, 253, 0.42)';
-    ctx.lineWidth = 1;
+    ctx.restore();
+    ctx.beginPath();
+    ctx.moveTo(765, 0);
+    ctx.lineTo(637, 630);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 9;
     ctx.stroke();
-    ctx.fillStyle = '#c4b5fd';
-    this.drawTextShadow(ctx, chapterLabel, 66, chapterY, 'rgba(2, 6, 23, 0.42)', 5);
+    // Ruler marks sit on the paper margin, outside the title and chapter area.
+    ctx.save();
+    ctx.fillStyle = ink;
+    ctx.globalAlpha = 0.32;
+    for (let tick = 0; tick <= 16; tick++) {
+      ctx.fillRect(15, 126 + tick * 20, tick % 4 === 0 ? 17 : 7, 2);
+    }
+    ctx.restore();
 
-    const meta = [
-      titleInfo.type ? this.translateType(titleInfo.type) : '',
-      titleInfo.releaseYear ? String(titleInfo.releaseYear) : '',
-    ].filter(Boolean).join(' · ');
-    if (meta) {
-      ctx.font = `500 22px "${fontFamily}"`;
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.62)';
-      ctx.fillText(meta, 58, 592);
+    // Two trim marks frame the illustration like a printed cover proof.
+    ctx.save();
+    ctx.strokeStyle = '#fff6de';
+    ctx.lineWidth = 3;
+    ctx.shadowColor = '#201a21';
+    ctx.shadowBlur = 3;
+    for (const [y, direction] of [[22, 1], [608, -1]]) {
+      ctx.beginPath();
+      ctx.moveTo(1144, y);
+      ctx.lineTo(1178, y);
+      ctx.lineTo(1178, y + direction * 34);
+      ctx.stroke();
+    }
+    ctx.restore();
+    for (const [index, color] of [ink, '#D96B64', accent].entries()) {
+      ctx.fillStyle = color;
+      ctx.fillRect(503 + index * 23, 582, 18, 8);
     }
 
-    // Явный CTA превращает карточку анонса в переход на чтение; ссылка
-    // остаётся в подписи поста, а здесь работает как короткий визуальный якорь.
-    const cta = 'ЧИТАТЬ СЕЙЧАС  ↗';
-    ctx.font = `700 22px "${fontFamily}"`;
-    const ctaWidth = ctx.measureText(cta).width + 42;
-    this.drawRoundedRect(ctx, coverX + 28, height - 74, ctaWidth, 48, 16);
-    ctx.fillStyle = 'rgba(8, 12, 24, 0.82)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.42)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'left';
-    ctx.fillText(cta, coverX + 49, height - 43);
+    ctx.drawImage(logo, 54, 44);
+    const number = titleInfo.chapterNumber ?? titleInfo.latestChapter ?? titleInfo.chapter;
+    const chapter = titleInfo.chapterLabel || (number != null ? `Глава ${number}` : 'Новые главы');
+    const labelParts = /^(Глава|Главы)\s+(.+)$/iu.exec(chapter);
+    const numeral = labelParts ? labelParts[2] : chapter;
+    const label = labelParts ? labelParts[1].toUpperCase() : '';
+    ctx.save();
+    ctx.translate(58, 252);
+    ctx.transform(1, 0, -0.13, 1, 0, 0);
+    const numeralPath = new opentype.Path();
+    const punctuation = new opentype.Path();
+    let advance = 0;
+    for (const token of numeral.match(/\.\d+|,\s*|[–—-]|[^.,–—-]+|\./gu) || []) {
+      if (/^[–—-]$/u.test(token)) {
+        // Align the centre of the rule with half the height of a full-size digit.
+        punctuation.moveTo(advance + 13, -56);
+        punctuation.lineTo(advance + 53, -56);
+        punctuation.lineTo(advance + 53, -47);
+        punctuation.lineTo(advance + 13, -47);
+        punctuation.close();
+        advance += 66;
+      } else if (token.startsWith(',')) {
+        punctuation.extend(displayFace.getPath(',', advance + 5, 0, 100));
+        advance += displayFace.getAdvanceWidth(',', 100) + 24;
+      } else {
+        for (const part of token.split(/(?<=^\.)(?=\d)/u)) {
+          const size = token.startsWith('.') && part !== '.' ? 88 : 156;
+          numeralPath.extend(displayFace.getPath(part, advance, 0, size));
+          advance += displayFace.getAdvanceWidth(part, size);
+        }
+      }
+    }
+    const numberWidth = Math.min(484, advance);
+    ctx.scale(numberWidth / (advance || 1), 1);
+    ctx.lineJoin = 'round';
+    numeralPath.fill = null;
+    numeralPath.stroke = accent;
+    numeralPath.strokeWidth = 4;
+    ctx.save();
+    ctx.translate(4, 4);
+    numeralPath.draw(ctx);
+    ctx.restore();
+    numeralPath.stroke = ink;
+    numeralPath.strokeWidth = 3;
+    numeralPath.draw(ctx);
+    numeralPath.stroke = null;
+    numeralPath.fill = ink;
+    ctx.globalAlpha = 0.2;
+    numeralPath.draw(ctx);
+    ctx.globalAlpha = 1;
+    punctuation.fill = accent;
+    punctuation.draw(ctx);
+    ctx.restore();
+    // A compact solid label and stepped rules finish the number line.
+    const tagX = 82 + numberWidth;
+    if (label) {
+      const tagWidth = Math.ceil(displayFace.getAdvanceWidth(label, 24)) + 22;
+      ctx.fillStyle = ink;
+      ctx.fillRect(tagX, 215, tagWidth, 37);
+      ctx.fillStyle = paper;
+      drawPosterType(ctx, displayFace, label, tagX + 11, 242, 24, tagWidth);
+    }
+    ctx.fillStyle = accent;
+    for (let i = 0; i < 3; i++) ctx.fillRect(56 + i * 10, 271, 6, 8);
+    ctx.fillStyle = ink;
+    ctx.globalAlpha = 0.35;
+    ctx.fillRect(93, 274, 508, 2);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = ink;
+    this.drawWrappedText(ctx, titleInfo.name || 'Без названия', 54, 350, 582, 57, 4, titleFace, 53);
+    const details = [
+      titleInfo.type && this.translateType(titleInfo.type),
+      titleInfo.releaseYear,
+      adult && '18+',
+    ].filter(Boolean).join(' · ');
+    ctx.fillStyle = dark ? '#c3c4cc' : '#625a53';
+    drawPosterType(ctx, titleFace, details, 56, 593, 25, 540);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    for (const [x, y] of [[27, 24], [614, 599]]) {
+      ctx.beginPath();
+      ctx.moveTo(x - 7, y);
+      ctx.lineTo(x + 7, y);
+      ctx.moveTo(x, y - 7);
+      ctx.lineTo(x, y + 7);
+      ctx.stroke();
+    }
 
     return canvas.toBuffer('image/jpeg', { quality: 0.9 });
   }
@@ -274,13 +342,13 @@ class ImageGenerator {
     ctx.drawImage(layer, x, y);
   }
 
-  drawWrappedText(ctx, text, x, y, maxWidth, lineHeight, maxLines) {
+  drawWrappedText(ctx, text, x, y, maxWidth, lineHeight, maxLines, face, size) {
     const words = String(text).split(/\s+/);
     const lines = [];
     let line = '';
     for (const word of words) {
       const next = line ? `${line} ${word}` : word;
-      if (ctx.measureText(next).width > maxWidth && line) {
+      if ((face ? face.getAdvanceWidth(next, size) : ctx.measureText(next).width) > maxWidth && line) {
         lines.push(line);
         line = word;
         if (lines.length === maxLines) break;
@@ -288,7 +356,11 @@ class ImageGenerator {
     }
     if (line && lines.length < maxLines) lines.push(line);
     if (words.join(' ').length > lines.join(' ').length) lines[lines.length - 1] = `${lines[lines.length - 1].replace(/…?$/, '')}…`;
-    lines.forEach((lineText, index) => ctx.fillText(lineText, x, y + index * lineHeight));
+    lines.forEach((lineText, index) => {
+      const baseline = y + index * lineHeight;
+      if (face) drawPosterType(ctx, face, lineText, x, baseline, size, maxWidth);
+      else ctx.fillText(lineText, x, baseline, maxWidth);
+    });
     return y + Math.max(0, lines.length - 1) * lineHeight;
   }
 

@@ -31,6 +31,26 @@ function dailyActivity(file, now) {
   }
 }
 
+function securityLines(file, now) {
+  try {
+    const { at, passwords, bans, online } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const age = now - at * 1000;
+    if (!Number.isFinite(age) || age < -10000 || age > 300000) throw new Error();
+    const attempts = passwords
+      ? `${passwords.limited ? 'не менее ' : ''}${passwords.count}` : 'нет данных';
+    const sources = passwords?.sources.map(([ip, count]) => `${ip} (×${count})`).join(', ');
+    return [
+      online ? `Онлайн за ${online.windowMinutes} мин: пользователей ${online.users} · ботов ${online.bots}` : 'Онлайн: нет данных',
+      `SSH · Неудачных входов по паролю за час: ${attempts}`,
+      ...(sources ? [`Чаще всего: ${sources}`] : []),
+      `Fail2ban · Заблокировано IP (sshd): ${bans?.count ?? 'нет данных'}` +
+        (bans?.ips.length ? ` · ${bans.ips.join(', ')}${bans.count > bans.ips.length ? '…' : ''}` : ''),
+    ];
+  } catch {
+    return ['Онлайн: нет данных', 'SSH и Fail2ban: нет свежих данных'];
+  }
+}
+
 async function probe(url, fetcher = fetch) {
   const start = Date.now();
   try {
@@ -94,6 +114,7 @@ function createMonitor({ bot, config, send = (id, text) => bot.sendMessage(id, t
         timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit',
       }) + ' МСК',
       '',
+      ...securityLines(config.securityMetricsPath || path.join(path.dirname(config.monitorMetricsPath), 'ssh.json'), now()),
       `Lib ${site('lib')} · Ani ${site('ani')}`,
       `API ${site('api')} · Ani health ${site('ani-health')}`,
       '',
@@ -119,7 +140,7 @@ function createMonitor({ bot, config, send = (id, text) => bot.sendMessage(id, t
     const message = await send(id, summary());
     state.summaryMessage = { chatId: id, id: message?.message_id };
     state.summaryPending = false;
-    state.summaryVersion = 3;
+    state.summaryVersion = 5;
     save();
     if (previous?.id && String(previous.chatId) === String(id) && bot.deleteMessage) {
       await bot.deleteMessage(id, previous.id).catch(() => {});
@@ -165,7 +186,7 @@ function createMonitor({ bot, config, send = (id, text) => bot.sendMessage(id, t
         }
       }
       const hourly = !state.lastSummary || now() - state.lastSummary >= HOUR;
-      if (force || hourly || state.summaryPending || state.summaryVersion !== 3) {
+      if (force || hourly || state.summaryPending || state.summaryVersion !== 5) {
         await publishSummary();
         if (hourly) {
           state.lastSummary = now();

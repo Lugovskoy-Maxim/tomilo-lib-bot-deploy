@@ -29,6 +29,7 @@ function reportMonitorError(category) {
   serverMonitor?.reportError(category).catch(() => console.error('[MONITOR] Error alert delivery failed'));
 }
 const postImageGenerator = new ImageGenerator({
+    cardTheme: config.cardTheme,
   siteName: "Tomilo Lib",
   siteUrl: config.siteUrl,
 });
@@ -555,7 +556,7 @@ function formatAgeLimit(ageLimit) {
   if (ageLimit === undefined || ageLimit === null) return "";
   const n = Number(ageLimit);
   if (Number.isNaN(n) || n < 0) return "";
-  if (n >= 18) return "⛔️ 18+ 🔞";
+  if (n >= 18) return "18+ · NSFW";
   if (n >= 16) return "16+";
   if (n >= 12) return "12+";
   if (n >= 6) return "6+";
@@ -664,10 +665,8 @@ function formatChapterMessage(chapters, titleName, titleInfo = {}, opts = {}) {
         : "";
 
   const lines = [
-    header,
-    "",
     titleLine,
-    "",
+    ...(isNewTitleOnSite || uh || opts.isHiddenChapter ? [header] : []),
     chapterLine,
     ...(accessHint ? [accessHint] : []),
     ...(milestoneLine ? [milestoneLine] : []),
@@ -947,17 +946,17 @@ async function fetchImageBufferFromUrls(urls, timeoutMs = 15000) {
   return null;
 }
 
-function coverCachePath(titleSlug, titleName, chapterNumber) {
+function coverCachePath(titleSlug, titleName, chapterNumber, ageLimit) {
   const safeTitle = String(titleSlug || titleName || "title")
     .toLowerCase()
     .replace(/[^a-z0-9а-яё_-]+/gi, "-")
     .replace(/^-+|-+$/g, "") || "title";
-  return path.join(config.coverCacheDir, `v2-${safeTitle}-${Number(chapterNumber) || "latest"}.jpg`);
+  return path.join(config.coverCacheDir, `v9-${config.cardTheme}-${parseInt(ageLimit, 10) >= 18 ? 'nsfw' : 'lib'}-${safeTitle}-${Number(chapterNumber) || "latest"}.jpg`);
 }
 
-function readCachedCover(titleSlug, titleName, chapterNumber) {
+function readCachedCover(titleSlug, titleName, chapterNumber, ageLimit) {
   try {
-    const cachePath = coverCachePath(titleSlug, titleName, chapterNumber);
+    const cachePath = coverCachePath(titleSlug, titleName, chapterNumber, ageLimit);
     return fs.existsSync(cachePath) ? fs.readFileSync(cachePath) : null;
   } catch (error) {
     if (DEBUG) console.warn("Cover cache read failed:", error.message);
@@ -965,11 +964,11 @@ function readCachedCover(titleSlug, titleName, chapterNumber) {
   }
 }
 
-function saveCachedCover(titleSlug, titleName, chapterNumber, image) {
+function saveCachedCover(titleSlug, titleName, chapterNumber, image, ageLimit) {
   if (!Buffer.isBuffer(image)) return;
   try {
     fs.mkdirSync(config.coverCacheDir, { recursive: true });
-    fs.writeFileSync(coverCachePath(titleSlug, titleName, chapterNumber), image);
+    fs.writeFileSync(coverCachePath(titleSlug, titleName, chapterNumber, ageLimit), image);
   } catch (error) {
     console.warn("Cover cache save failed:", error.message);
   }
@@ -1148,10 +1147,11 @@ async function prewarmQuietHoursCovers() {
       .filter((number) => Number.isFinite(number) && number > 0);
     const chapterNumber = numbers.length ? Math.max(...numbers) : null;
     const titleName = row.title || "Без названия";
-    if (!chapterNumber || readCachedCover(row.slug, titleName, chapterNumber)) continue;
+    if (!chapterNumber) continue;
 
     const fullTitle = row.slug ? await fetchTitleBySlug(row.slug) : null;
     const title = fullTitle || { name: titleName, coverImage: row.cover };
+    if (readCachedCover(row.slug, titleName, chapterNumber, title.ageLimit)) continue;
     const source = await fetchImageBufferFromUrls(getImageUrls(title));
     try {
       const card = await postImageGenerator.generateTitleCover({
@@ -1163,7 +1163,7 @@ async function prewarmQuietHoursCovers() {
       // В кэш сохраняем только карточку с настоящей обложкой. Если CDN был
       // временно недоступен, следующий запуск сможет повторить загрузку.
       if (source) {
-        saveCachedCover(row.slug, titleName, chapterNumber, card);
+        saveCachedCover(row.slug, titleName, chapterNumber, card, title.ageLimit);
         prepared += 1;
       }
     } catch (error) {
@@ -1453,8 +1453,8 @@ async function run() {
       if (DEBUG && imageUrls.length > 0)
         console.log("Image URLs:", imageUrls[0].slice(0, 80) + "…");
       const latestChapterNumber = chaptersToShow[chaptersToShow.length - 1]?.chapterNumber;
-      const cachedPhoto = config.useEnhancedCovers
-        ? readCachedCover(titleSlug, titleName, latestChapterNumber)
+      const cachedPhoto = config.useEnhancedCovers && chaptersToShow.length === 1
+        ? readCachedCover(titleSlug, titleName, latestChapterNumber, finalTitleInfo.ageLimit)
         : null;
       let photoPayload = cachedPhoto;
       let sourceCover = null;
@@ -1487,9 +1487,11 @@ async function run() {
             name: titleName,
             coverImage: photoPayload,
             chapterNumber: latestChapterNumber,
+            chapterLabel: formatChaptersLine(chaptersToShow, { forceRange: isNewTitleOnSite })
+              .match(/<b>([^<]+)<\/b>/)?.[1],
           });
-          if (sourceCover) {
-            saveCachedCover(titleSlug, titleName, latestChapterNumber, photoPayload);
+          if (sourceCover && chaptersToShow.length === 1) {
+            saveCachedCover(titleSlug, titleName, latestChapterNumber, photoPayload, finalTitleInfo.ageLimit);
           }
         } catch (coverError) {
           console.warn("Enhanced cover generation failed; sending original:", coverError.message);
