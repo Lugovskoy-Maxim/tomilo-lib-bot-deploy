@@ -7,6 +7,7 @@ const config = require("./config");
 const { loadState, saveState } = require("./state");
 const { chapterDestinations, dailyChapterMessages, syncChapterMessages } = require("./chapter-notifications");
 const { setupProfileBot, COMMANDS } = require("./profile-bot");
+const { setupModerationReview } = require("./moderation-review");
 const { apiFetch, runPersonalNotifications } = require("./personal-notifications");
 const { runReportNotifications } = require("./report-notifications");
 const { isMaxEnabled, sendOrEditMaxMessage } = require("./max");
@@ -1769,6 +1770,7 @@ async function main() {
   if (!(await checkChat())) process.exit(1);
   if (config.telegramEnabled) {
     setupProfileBot(bot, { apiFetch, config, waitForMessageSlot });
+    setupModerationReview(bot, { apiFetch, config, waitForMessageSlot });
     bot.on('polling_error', error => console.error('[PROFILE] Polling error:', error.code || 'unknown'));
     await bot.setMyCommands(COMMANDS, { scope: { type: 'all_private_chats' } });
     bot.startPolling().catch(error => {
