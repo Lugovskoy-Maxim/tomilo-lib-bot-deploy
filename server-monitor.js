@@ -70,12 +70,8 @@ function securityLines(file, now) {
       ? `${passwords.limited ? 'не менее ' : ''}${passwords.count}` : 'нет данных';
     const sources = passwords?.sources?.map(([ip, count]) => `${ip} (×${count})`).join(', ');
     return [
-      `👥 Активные аккаунты без гостей · замер ${clock(at * 1000)}`,
-      online ? `За 5 мин: ${count(online.users5)} · за 30 мин: ${count(online.users)}` : 'Онлайн: нет данных',
-      ...(online ? [`За 30 мин: читали ${count(online.reading)} · смотрели ${count(online.watching)}`,
-        `Метки активности: ${count(online.heartbeats)} · ботов отдельно: ${count(online.bots)}`,
-        ...(!online.heartbeats ? ['⚠️ Нет отметок активности, учтены только истории'] : []),
-        'Итого без повторов по аккаунту'] : []),
+      `👥 Активность · замер ${clock(at * 1000)}`,
+      ...audienceLines(online),
       '',
       ...trafficLines(origins),
       originLine(origins),
@@ -87,6 +83,20 @@ function securityLines(file, now) {
   } catch {
     return ['Онлайн: нет данных', 'SSH и Fail2ban: нет свежих данных'];
   }
+}
+
+function audienceLines(online) {
+  if (!online) return ['Онлайн: нет данных'];
+  const total = (members, guests) => Number.isSafeInteger(members) && Number.isSafeInteger(guests)
+    ? count(members + guests) : '—';
+  return [
+    `За 5 мин: ${total(online.users5, online.guests5)} · за 30 мин: ${total(online.users, online.guests)}`,
+    `Аккаунты: ${count(online.users5)} / ${count(online.users)} · гости Lib: ${count(online.guests5)} / ${count(online.guests)}`,
+    'Гости — браузеры с разрешённой аналитикой',
+    `За 30 мин: читали ${count(online.reading)} · смотрели ${count(online.watching)}`,
+    `Метки активности: ${count(online.heartbeats)} · ботов отдельно: ${count(online.bots)}`,
+    ...(!online.heartbeats ? ['⚠️ Для аккаунтов доступны только истории'] : []),
+  ];
 }
 
 function trafficLines(data) {

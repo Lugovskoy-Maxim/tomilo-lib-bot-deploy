@@ -97,7 +97,7 @@ test('summary includes active users and zero bots', async t => {
     at: f.deps.now() / 1000, online: { users: 12, bots: 0, windowMinutes: 30 },
   }));
   await f.monitor.tick();
-  assert.match(f.calls.at(-1).text, /за 30 мин: 12[\s\S]*ботов отдельно: 0/);
+  assert.match(f.calls.at(-1).text, /Аккаунты: — \/ 12[\s\S]*ботов отдельно: 0/);
 });
 
 test('private summary distinguishes SSH failures, active bans and stale data', async t => {
@@ -158,4 +158,20 @@ test('shows actual zero and rejects stale snapshots and missing values', async t
   f.advance(601000);
   assert.match(f.monitor.summary(), /Сегодня нет свежих данных/);
   assert.doesNotMatch(f.monitor.summary(), /определено 3\/4/);
+});
+
+test('adds guest browsers to each matching window and keeps bots separate', async t => {
+  const f = fixture(t);
+  const security = path.join(path.dirname(f.config.monitorStatePath), 'ssh.json');
+  const update = guests => fs.writeFileSync(security, JSON.stringify({
+    at: f.deps.now()/1000, online: { users: 20, users5: 7, bots: 3, guests5: 2, guests }
+  }));
+  update(9);
+  await f.monitor.tick();
+  assert.match(f.monitor.summary(), /За 5 мин: 9 · за 30 мин: 29/);
+  assert.match(f.monitor.summary(), /гости Lib: 2 \/ 9/);
+  update(null);
+  assert.match(f.monitor.summary(), /за 30 мин: —/);
+  update(0);
+  assert.match(f.monitor.summary(), /за 30 мин: 20/);
 });
