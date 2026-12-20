@@ -97,7 +97,7 @@ test('summary includes active users and zero bots', async t => {
     at: f.deps.now() / 1000, online: { users: 12, bots: 0, windowMinutes: 30 },
   }));
   await f.monitor.tick();
-  assert.match(f.calls.at(-1).text, /Онлайн за 30 мин: пользователей 12 · ботов 0/);
+  assert.match(f.calls.at(-1).text, /за 30 мин: 12[\s\S]*ботов отдельно: 0/);
 });
 
 test('private summary distinguishes SSH failures, active bans and stale data', async t => {
@@ -114,4 +114,48 @@ test('private summary distinguishes SSH failures, active bans and stale data', a
   f.advance(3600000);
   await f.monitor.tick();
   assert.match(f.calls.at(-1).text, /SSH и Fail2ban: нет свежих данных/);
+});
+
+test('edits the existing private summary on every tick, including after a restart', async t => {
+  const f = fixture(t);
+  const edits = [];
+  f.deps.bot.editMessageText = async (text, options) => edits.push({text, options});
+  await f.monitor.tick();
+  f.advance(60000);
+  await createMonitor(f.deps).tick();
+  assert.equal(f.calls.length, 1);
+  assert.equal(edits.length, 1);
+  assert.deepEqual(edits[0].options, {chat_id: '123', message_id: 1});
+  assert.match(edits[0].text, /01:01:00/);
+  assert.match(edits[0].text, /Сеть: ↓ —/);
+});
+
+test('missing Telegram post is replaced once, transient errors are retried without spam', async t => {
+  const f = fixture(t);
+  await f.monitor.tick();
+  f.deps.bot.editMessageText = async () => { throw Error('timeout'); };
+  await assert.rejects(f.monitor.tick(), /timeout/);
+  assert.equal(f.calls.length, 1);
+  f.deps.bot.editMessageText = async () => { throw Error('message to edit not found'); };
+  await f.monitor.tick();
+  assert.equal(f.calls.length, 2);
+});
+
+test('shows actual zero and rejects stale snapshots and missing values', async t => {
+  const f = fixture(t);
+  const dir = path.dirname(f.config.monitorStatePath);
+  fs.writeFileSync(path.join(dir, 'today-activity.json'), JSON.stringify({
+    date: '2026-11-19', sampledAt: new Date(f.deps.now()), users: 0, titles: 12,
+  }));
+  fs.writeFileSync(path.join(dir, 'ssh.json'), JSON.stringify({
+    at: f.deps.now()/1000, origins: { requests: 100, requests5: 10, errors5xx: 2, errors5: 0,
+    lookedUp: 3, uniqueIps: 4, countries: [['RU', 3]], countryCount: 1 },
+  }));
+  await f.monitor.tick();
+  assert.match(f.monitor.summary(), /Регистрации без ботов: 0 \/ —/);
+  assert.match(f.monitor.summary(), /определено 3\/4/);
+  assert.match(f.monitor.summary(), /5xx: 0 \(0.00%\)/);
+  f.advance(601000);
+  assert.match(f.monitor.summary(), /Сегодня нет свежих данных/);
+  assert.doesNotMatch(f.monitor.summary(), /определено 3\/4/);
 });

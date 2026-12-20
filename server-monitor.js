@@ -4,51 +4,108 @@ const path = require('node:path');
 const HOUR = 3600000;
 const pct = n => Number.isFinite(n) ? `${n.toFixed(1)}%` : 'нет данных';
 const gib = n => Number.isFinite(n) ? `${(n / 1024 ** 3).toFixed(2)} ГБ` : 'нет данных';
+const regionNames = new Intl.DisplayNames(['ru-RU'], { type: 'region' });
+
+function originLine(origins) {
+  if (!Array.isArray(origins?.countries) || !origins.countries.length) {
+    return '🌍 География сайта: пока нет данных';
+  }
+  const label = code => {
+    if (code === 'A1') return 'анонимайзеры';
+    if (code === 'A2') return 'спутниковые сети';
+    return /^[A-Z]{2}$/.test(code) ? regionNames.of(code) || code : code;
+  };
+  const flag = code => /^[A-Z]{2}$/.test(code)
+    ? String.fromCodePoint(...[...code].map(char => char.charCodeAt(0) + 127397))
+    : '🌐';
+  const countries = origins.countries.slice(0, 4)
+    .map(([code, count]) => `${flag(code)} ${label(code)} ${count.toLocaleString('ru-RU')}`);
+  const otherCount = Math.max(0, (origins.countryCount || origins.countries.length) - countries.length);
+  if (otherCount) countries.push(`ещё ${otherCount}`);
+  if (origins.limited) countries.push('данные частичные');
+  return `🌍 По IP за 30 мин, включая ботов · стран ${count(origins.countryCount)} · определено ${count(origins.lookedUp)}/${count(origins.uniqueIps)}\n${countries.join(' · ')}`;
+}
 
 function yesterdayMoscow(now) {
   const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(now);
   return new Date(Date.parse(day + 'T00:00:00+03:00') - 86400000 + 10800000).toISOString().slice(0, 10);
 }
 
-function dailyActivity(file, now) {
-  const date = yesterdayMoscow(now);
-  const label = date.split('-').slice(1).reverse().join('.');
+const count = n => Number.isSafeInteger(n) && n >= 0 ? n.toLocaleString('ru-RU') : '—';
+const clock = value => new Date(value).toLocaleTimeString('ru-RU', {
+  timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit', second: '2-digit',
+});
+const rate = n => Number.isFinite(n) ? (n / 1024 / 1024).toFixed(2) : '—';
+
+function snapshot(file, date, now, live) {
   try {
-    const stats = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const keys = ['users', 'chapters', 'titles', 'anime', 'episodes'];
-    if (stats.date !== date || !keys.every(key => Number.isSafeInteger(stats[key]) && stats[key] >= 0)) {
-      throw new Error('Missing daily snapshot');
-    }
-    const count = key => stats[key].toLocaleString('ru-RU');
-    return [
-      `📅 Вчера · ${label} (МСК)`,
-      `👤 Новых пользователей: ${count('users')}`,
-      `📚 Манга: тайтлов ${count('titles')} · глав ${count('chapters')}`,
-      `🎬 Аниме: тайтлов ${count('anime')} · серий ${count('episodes')}`,
-    ];
-  } catch {
-    return [`📅 Вчера · ${label} (МСК)`, 'Статистика пока недоступна'];
-  }
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (data.date !== date) return null;
+    const age = now - Date.parse(data.sampledAt);
+    if (live && (!Number.isFinite(age) || age < -10000 || age > 600000)) return null;
+    return data;
+  } catch { return null; }
+}
+
+function activityTable(dir, now) {
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(now);
+  const a = snapshot(path.join(dir, 'today-activity.json'), today, now, true);
+  const b = snapshot(path.join(dir, 'daily-activity.json'), yesterdayMoscow(now), now, false);
+  const pair = key => `${count(a?.[key])} / ${count(b?.[key])}`;
+  return [
+    '📅 Создано сегодня / вчера · МСК',
+    a ? `С 00:00 до ${clock(a.sampledAt)} / полные сутки` : 'Сегодня нет свежих данных',
+    `Регистрации без ботов: ${pair('users')} · комментарии: ${pair('comments')}`,
+    `Манга: тайтлы ${pair('titles')} · главы ${pair('chapters')}`,
+    `Аниме: тайтлы ${pair('anime')} · серии ${pair('episodes')}`,
+  ];
 }
 
 function securityLines(file, now) {
   try {
-    const { at, passwords, bans, online } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const { at, passwords, bans, online, origins } = JSON.parse(fs.readFileSync(file, 'utf8'));
     const age = now - at * 1000;
-    if (!Number.isFinite(age) || age < -10000 || age > 300000) throw new Error();
+    if (!Number.isFinite(age) || age < -10000 || age > 150000) throw new Error();
     const attempts = passwords
       ? `${passwords.limited ? 'не менее ' : ''}${passwords.count}` : 'нет данных';
-    const sources = passwords?.sources.map(([ip, count]) => `${ip} (×${count})`).join(', ');
+    const sources = passwords?.sources?.map(([ip, count]) => `${ip} (×${count})`).join(', ');
     return [
-      online ? `Онлайн за ${online.windowMinutes} мин: пользователей ${online.users} · ботов ${online.bots}` : 'Онлайн: нет данных',
-      `SSH · Неудачных входов по паролю за час: ${attempts}`,
+      `👥 Активные аккаунты без гостей · замер ${clock(at * 1000)}`,
+      online ? `За 5 мин: ${count(online.users5)} · за 30 мин: ${count(online.users)}` : 'Онлайн: нет данных',
+      ...(online ? [`За 30 мин: читали ${count(online.reading)} · смотрели ${count(online.watching)}`,
+        `Метки активности: ${count(online.heartbeats)} · ботов отдельно: ${count(online.bots)}`,
+        ...(!online.heartbeats ? ['⚠️ Нет отметок активности, учтены только истории'] : []),
+        'Итого без повторов по аккаунту'] : []),
+      '',
+      ...trafficLines(origins),
+      originLine(origins),
+      '',
+      `🔐 SSH · Неудачных входов по паролю за час: ${attempts}`,
       ...(sources ? [`Чаще всего: ${sources}`] : []),
-      `Fail2ban · Заблокировано IP (sshd): ${bans?.count ?? 'нет данных'}` +
-        (bans?.ips.length ? ` · ${bans.ips.join(', ')}${bans.count > bans.ips.length ? '…' : ''}` : ''),
+      `Fail2ban · Заблокировано IP (sshd): ${bans?.count ?? 'нет данных'}`,
     ];
   } catch {
     return ['Онлайн: нет данных', 'SSH и Fail2ban: нет свежих данных'];
   }
+}
+
+function trafficLines(data) {
+  if (!Number.isSafeInteger(data?.requests)) return ['Nginx: нет данных'];
+  const share = (n, total) => total > 0 && Number.isFinite(n) ? ` (${(100*n/total).toFixed(2)}%)` : '';
+  return [
+    `🌐 Nginx${data.limited ? ' · частично' : ''} · за 5 мин: ${count(data.requests5)} запросов`,
+    `5xx: ${count(data.errors5)}${share(data.errors5, data.requests5)}`,
+    `За 30 мин: ${count(data.requests)} · 4xx: ${count(data.errors4xx)} · 5xx: ${count(data.errors5xx)}${share(data.errors5xx, data.requests)}`,
+  ];
+}
+
+function peakLines(metrics, now) {
+  const points = (Array.isArray(metrics.history) ? metrics.history : []).filter(p => {
+    const age = now - Date.parse(p?.timestamp);
+    return age >= 0 && age <= 15 * 60000;
+  });
+  const peak = key => pct(Math.max(...points.map(p => p[key]).filter(Number.isFinite)));
+  return points.length ? [`Пик за 15 мин: CPU ${peak('cpuPercent')} · RAM ${peak('memoryPercent')}`] : [];
 }
 
 async function probe(url, fetcher = fetch) {
@@ -106,26 +163,25 @@ function createMonitor({ bot, config, send = (id, text) => bot.sendMessage(id, t
     const status = key => checks[key]?.ok ? '' : '⚠️ ';
     const site = key => {
       const check = checks[key];
-      return check ? status(key) + (check.ok ? check.detail.split(', ').at(-1) : check.detail) : '—';
+      return check ? status(key) + (check.ok ? check.detail.replace('HTTP ', '').replace(', ', ' / ') : check.detail) : '—';
     };
     const errors = Object.values(state.errors).reduce((total, entry) => total + entry.count, 0);
     return [
-      '📊 Tomilo · ' + new Date(now()).toLocaleTimeString('ru-RU', {
-        timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit',
-      }) + ' МСК',
+      `📊 Tomilo · ${clock(now())} МСК · раз в минуту`,
       '',
       ...securityLines(config.securityMetricsPath || path.join(path.dirname(config.monitorMetricsPath), 'ssh.json'), now()),
+      '', '📡 Проверки · HTTP / отклик',
       `Lib ${site('lib')} · Ani ${site('ani')}`,
       `API ${site('api')} · Ani health ${site('ani-health')}`,
       '',
       ...(checks['host-data']?.ok ? [
-        `${status('cpu')}CPU ${checks.cpu.detail} · ${status('ram')}RAM ${checks.ram.detail.split(' (')[0]}`,
+        `${status('cpu')}CPU ${checks.cpu.detail} · ${status('ram')}RAM ${checks.ram.detail}`,
         `${status('disk')}Диск ${checks.disk.detail} · ${status('swap')}Swap ${checks.swap.detail}`,
         ...hostDetails,
       ] : ['⚠️ Нет свежих метрик VPS']),
       '',
-      ...dailyActivity(path.join(path.dirname(config.monitorMetricsPath), 'daily-activity.json'), now()),
-      ...(errors ? [`⚠️ Ошибок бота за период: ${errors}`] : []),
+      ...activityTable(path.dirname(config.monitorMetricsPath), now()),
+      ...(errors ? [`⚠️ Ошибок бота с ${clock(state.lastSummary || now())}: ${errors}`] : []),
     ].join('\n');
   };
   let queue = Promise.resolve();
@@ -134,13 +190,25 @@ function createMonitor({ bot, config, send = (id, text) => bot.sendMessage(id, t
     queue = next.catch(() => {});
     return next;
   }
-  async function publishSummary() {
+  async function publishSummary(edit = false) {
     const id = chatId();
     const previous = state.summaryMessage;
-    const message = await send(id, summary());
+    const text = summary();
+    if (edit && previous?.id && String(previous.chatId) === String(id) && bot.editMessageText) {
+      try {
+        await bot.editMessageText(text, { chat_id: id, message_id: previous.id });
+        state.lastEditedAt = now();
+        return;
+      } catch (error) {
+        const description = error.response?.body?.description || error.message || '';
+        if (/message is not modified/i.test(description)) return;
+        if (!/message to edit not found|message can.t be edited/i.test(description)) throw error;
+      }
+    }
+    const message = await send(id, text);
     state.summaryMessage = { chatId: id, id: message?.message_id };
     state.summaryPending = false;
-    state.summaryVersion = 5;
+    state.summaryVersion = 7;
     save();
     if (previous?.id && String(previous.chatId) === String(id) && bot.deleteMessage) {
       await bot.deleteMessage(id, previous.id).catch(() => {});
@@ -164,8 +232,10 @@ function createMonitor({ bot, config, send = (id, text) => bot.sendMessage(id, t
       latest = [...sites, ...resourceChecks(metrics, now())];
       if (latest.find(c => c.key === 'host-data')?.ok) {
         hostDetails = [
-          `VPS ${Math.floor(metrics.uptime / 3600)} ч · ${metrics.cpu?.cores ?? '—'} ядер`,
-          `Сеть: ↓ ${((metrics.network?.rxBytesPerSecond || 0) / 1024).toFixed(1)} КБ/с, ↑ ${((metrics.network?.txBytesPerSecond || 0) / 1024).toFixed(1)} КБ/с`,
+          ...peakLines(metrics, now()),
+          `Диск: чтение ${rate(metrics.disk?.readBytesPerSecond)} · запись ${rate(metrics.disk?.writeBytesPerSecond)} МиБ/с`,
+          `Сеть: ↓ ${rate(metrics.network?.rxBytesPerSecond)} · ↑ ${rate(metrics.network?.txBytesPerSecond)} МиБ/с`,
+          `VPS · ${metrics.cpu?.cores ?? '—'} ядер · аптайм ${Number.isFinite(metrics.uptime) ? Math.floor(metrics.uptime / 3600) + ' ч' : '—'} · замер ${clock(metrics.sampledAt)}`,
         ];
         if (Number.isFinite(state.hostUptime) && metrics.uptime + 60 < state.hostUptime) {
           if (await deliver('🔄 Обнаружена перезагрузка VPS. Проверки сайтов и ресурсов возобновлены.')) state.hostUptime = metrics.uptime;
@@ -186,8 +256,10 @@ function createMonitor({ bot, config, send = (id, text) => bot.sendMessage(id, t
         }
       }
       const hourly = !state.lastSummary || now() - state.lastSummary >= HOUR;
-      if (force || hourly || state.summaryPending || state.summaryVersion !== 5) {
-        await publishSummary();
+      const refresh = !force && !state.summaryPending && !!state.summaryMessage?.id && !!bot.editMessageText;
+      if (refresh || force || hourly || state.summaryPending || state.summaryVersion !== 7) {
+        await publishSummary(refresh);
+        state.summaryVersion = 7;
         if (hourly) {
           state.lastSummary = now();
           for (const v of Object.values(state.errors)) v.count = 0;
@@ -226,8 +298,9 @@ function createMonitor({ bot, config, send = (id, text) => bot.sendMessage(id, t
   function start() {
     bot.on('message', onMessage);
     const loop = async () => {
+      const started = Date.now();
       try { await serialize(tick); } catch { console.error('[MONITOR] Check or delivery failed; will retry'); }
-      setTimeout(loop, 60000).unref();
+      setTimeout(loop, Math.max(1000, 60000 - (Date.now() - started))).unref();
     };
     loop();
   }
@@ -240,4 +313,4 @@ function createMonitor({ bot, config, send = (id, text) => bot.sendMessage(id, t
     onMessage, start, summary,
   };
 }
-module.exports = { createMonitor, resourceChecks, probe, dailyActivity, yesterdayMoscow };
+module.exports = { createMonitor, resourceChecks, probe, activityTable, yesterdayMoscow };
