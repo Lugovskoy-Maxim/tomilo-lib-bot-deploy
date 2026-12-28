@@ -26,7 +26,7 @@ const { runChronicle, resultLabel, METRICS } = require('./community-chronicle');
 const { generateAnimeUpdateCard } = require('./anime-update-card');
 
 const bot = config.telegramEnabled
-  ? new TelegramBot(config.telegramBotToken, { polling: { autoStart: false, params: { allowed_updates: ['message', 'callback_query'] } } })
+  ? new TelegramBot(config.telegramBotToken, { polling: { autoStart: false, params: { allowed_updates: ['message', 'callback_query', 'inline_query'] } } })
   : null;
 const serverMonitor = bot && config.monitorEnabled ? createMonitor({ bot, config }) : null;
 function reportMonitorError(category) {
@@ -1707,7 +1707,7 @@ async function main() {
   if (config.telegramEnabled) {
     const forward = require('./assistant-stream').assistantStream(config.telegramBotToken);
     setupProfileBot(bot, { apiFetch, config, waitForMessageSlot, forward });
-    bot.on('message', msg => { if (msg.chat?.type !== 'private') forward(msg); });
+    await require('./club').setupClub(bot, { apiFetch, config, forward, waitForMessageSlot }).catch(error => console.warn('[CLUB] setup failed',error.code));
     bot.on('polling_error', error => console.error('[PROFILE] Polling error:', error.code || 'unknown'));
     await bot.setMyCommands(COMMANDS, { scope: { type: 'all_private_chats' } });
     bot.startPolling().catch(error => {

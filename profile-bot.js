@@ -1,5 +1,6 @@
 /** Личный кабинет Telegram. Канальные публикации остаются в index.js. */
 const COMMANDS = [
+  { command: 'library', description: 'Моя библиотека' },
   { command: 'start', description: 'Начать работу' },
   { command: 'link', description: 'Привязать профиль' },
   { command: 'profile', description: 'Информация о профиле' },
@@ -42,9 +43,11 @@ function setupProfileBot(bot, { forward, apiFetch, config, waitForMessageSlot = 
   async function onMessage(msg) {
     if (!privateChat(msg, msg.from) || typeof msg.text !== 'string') return;
     try {
-      const command = msg.text.trim().match(/^\/(start|link|profile|notifications|status|help)(?:@\w+)?(?:\s+(.*))?$/i);
+      const command = msg.text.trim().match(/^\/(start|library|link|profile|notifications|status|help)(?:@\w+)?(?:\s+(.*))?$/i);
       const name = command?.[1].toLowerCase();
       const argument = command?.[2]?.trim() || '';
+      if (name === 'library' || (name === 'start' && argument === 'library')) return send(msg.chat.id, 'Закладки и история чтения', { reply_markup: { inline_keyboard: [profileKeyboard({linked:false}, config.siteUrl).inline_keyboard[0]] } });
+      if (name === 'start' && ['notifications','profile'].includes(argument)) return show(msg.chat.id, await get(msg.from.id));
       const plainCode = !command && LINK_CODE_RE.test(msg.text.trim()) ? msg.text.trim() : '';
       const code = name === 'link'
         ? argument
@@ -68,6 +71,7 @@ function setupProfileBot(bot, { forward, apiFetch, config, waitForMessageSlot = 
     } catch (error) { await fail(msg.chat.id, error); }
   }
   async function onCallback(query) {
+    if (query.data?.startsWith('quiz:')) return;
     if (!privateChat(query.message, query.from)) {
       await bot.answerCallbackQuery(query.id, { text: 'Откройте личный чат с ботом.' }).catch(() => {});
       return;
