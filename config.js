@@ -84,13 +84,7 @@ const telegramChaptersThreadId = parseBoundedInt(
   1,
   Number.MAX_SAFE_INTEGER,
 );
-const telegramAnimeChatId = optional('TELEGRAM_ANIME_CHAT_ID') || telegramChaptersChatId;
-const telegramAnimeThreadId = parseBoundedInt(
-  process.env.TELEGRAM_ANIME_THREAD_ID,
-  4097,
-  1,
-  Number.MAX_SAFE_INTEGER,
-);
+const telegramAnimeChatId = '@tomilo_ani';
 const maxBotToken = optional('MAX_BOT_TOKEN');
 const maxChatId = optional('MAX_CHAT_ID');
 const maxEnabled = parseBool(process.env.MAX_ENABLED, false);
@@ -121,7 +115,6 @@ module.exports = {
   telegramChaptersChatId,
   telegramChaptersThreadId,
   telegramAnimeChatId,
-  telegramAnimeThreadId,
   telegramReportsChatId,
   telegramReportsThreadId,
   /** Публичные уведомления в MAX. Поддерживается самостоятельный MAX-only режим. */

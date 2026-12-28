@@ -91,16 +91,16 @@ async function publishPromotion(bot, chatId, post, silent) {
 }
 
 function nextPromotion(state, c, today, now) {
-  if (c.notifyDailyAppPromo && state.dailyPromotions?.androidRelease !== today)
+  if (c.controls?.android !== false && c.releaseDate !== today && c.notifyDailyAppPromo && state.dailyPromotions?.androidRelease !== today)
     return "android";
   if (
-    c.notifyHiddenChaptersGuide &&
+    c.controls?.guide !== false && c.notifyHiddenChaptersGuide &&
     now - (state.hiddenChaptersGuideLastSentAt || 0) >=
       c.hiddenChaptersGuideIntervalMs
   )
     return "guide";
   if (
-    c.notifyDailySupport &&
+    c.controls?.support !== false && c.notifyDailySupport &&
     now - (state.supportPromoLastSentAt || 0) >= c.supportPromoIntervalMs &&
     (link("Boosty", c.donateUrl) || link("Т-Банк", c.donateUrlTbank))
   )

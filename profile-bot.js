@@ -1,6 +1,7 @@
 /** Личный кабинет Telegram. Канальные публикации остаются в index.js. */
 const COMMANDS = [
   { command: 'library', description: 'Моя библиотека' },
+  { command: 'daily', description: 'Задания и награды' },
   { command: 'start', description: 'Начать работу' },
   { command: 'link', description: 'Привязать профиль' },
   { command: 'profile', description: 'Информация о профиле' },
@@ -40,12 +41,42 @@ function setupProfileBot(bot, { forward, apiFetch, config, waitForMessageSlot = 
       ? String(error.apiMessage)
       : 'Не удалось выполнить действие. Попробуйте позже.').catch(() => {});
   };
+  async function subscription(id, titleId, action, messageId) {
+    if (config.controls?.follow === false && action !== 'mute')
+      return send(id, 'Подписки из постов временно отключены.');
+    const info = unwrap(await apiFetch('/telegram/bot/follow', {
+      method: 'POST', body: JSON.stringify({ telegramUserId: id, titleId, action }),
+    }));
+    if (!info.linked) {
+      const keyboard = profileKeyboard(info, config.siteUrl);
+      keyboard.inline_keyboard.push([{ text: 'Проверить привязку', callback_data: 'follow:check:' + titleId }]);
+      return send(id, profileText(info), { reply_markup: keyboard });
+    }
+    const text = ['«' + info.title + '»', info.active
+      ? 'Вы подписаны на новые главы.' : 'Отдельная подписка на главы выключена. Настройки закладок остаются прежними.',
+      info.muted && 'Общие уведомления выключены. Проверьте /notifications и настройки на сайте.',
+    ].filter(Boolean).join('\n');
+    const reply_markup = { inline_keyboard: [[{
+      text: info.active ? 'Отписаться' : 'Подписаться на главы',
+      callback_data: 'follow:' + (info.active ? 'mute' : 'follow') + ':' + titleId,
+    }]] };
+    if (!messageId) return send(id, text, { reply_markup });
+    await bot.editMessageText(text, { chat_id: id, message_id: messageId, reply_markup }).catch(e => {
+      if (!String(e.message).includes('message is not modified')) throw e;
+    });
+  }
   async function onMessage(msg) {
     if (!privateChat(msg, msg.from) || typeof msg.text !== 'string') return;
     try {
-      const command = msg.text.trim().match(/^\/(start|library|link|profile|notifications|status|help)(?:@\w+)?(?:\s+(.*))?$/i);
+      const command = msg.text.trim().match(/^\/(start|daily|library|link|profile|notifications|status|help)(?:@\w+)?(?:\s+(.*))?$/i);
       const name = command?.[1].toLowerCase();
       const argument = command?.[2]?.trim() || '';
+      if (name === 'start' && /^follow_[a-f0-9]{24}$/i.test(argument))
+        return await subscription(msg.from.id, argument.slice(7), 'check');
+      if (name === 'daily' || (name === 'start' && argument === 'daily'))
+        return await send(msg.chat.id, 'Выполняйте задания на сайте и забирайте награды в библиотеке.', {
+          reply_markup: { inline_keyboard: [[{ text: 'Задания на сегодня', web_app: { url: config.siteUrl + '/telegram?tab=daily' } }]] },
+        });
       if (name === 'library' || (name === 'start' && argument === 'library')) return send(msg.chat.id, 'Закладки и история чтения', { reply_markup: { inline_keyboard: [profileKeyboard({linked:false}, config.siteUrl).inline_keyboard[0]] } });
       if (name === 'start' && ['notifications','profile'].includes(argument)) return show(msg.chat.id, await get(msg.from.id));
       const plainCode = !command && LINK_CODE_RE.test(msg.text.trim()) ? msg.text.trim() : '';
@@ -77,6 +108,11 @@ function setupProfileBot(bot, { forward, apiFetch, config, waitForMessageSlot = 
       return;
     }
     try {
+      const follow = query.data?.match(/^follow:(follow|mute|check):([a-f0-9]{24})$/i);
+      if (follow) {
+        await bot.answerCallbackQuery(query.id);
+        return await subscription(query.from.id, follow[2], follow[1], query.message.message_id);
+      }
       const match = query.data?.match(/^profile:(enabled|sound):([01])$/);
       await bot.answerCallbackQuery(query.id, match ? {} : { text: 'Меню устарело. Откройте /profile.' });
       if (!match) return;

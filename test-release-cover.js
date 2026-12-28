@@ -59,3 +59,12 @@ test("adult label and wordmark replace standard branding", async () => {
     .toBuffer();
   assert.ok(pixel[0] > 215 && pixel[1] < 155);
 });
+
+test('a blue anime cover gets blue accents, with an opt-out', async () => {
+  const source = await sharp({create:{width:720,height:1020,channels:3,background:'#194ee1'}}).png().toBuffer();
+  for (const adaptive of [true,false]) {
+    const out = await releaseCover(source,'12',1,false,{anime:true,adaptive});
+    const [r,,b] = await sharp(out).extract({left:80,top:980,width:1,height:1}).raw().toBuffer();
+    assert.equal(b>r,adaptive);
+  }
+});

@@ -266,7 +266,7 @@ async function runDailyPromotions(state) {
   let message;
   if (config.telegramEnabled) {
     await waitForMessageSlot();
-    message = await publishPromotion(bot, config.telegramChatId, post, config.isQuietHours());
+    message = await publishPromotion(bot, config.telegramChatId, require('./bot-runtime').trackedPromo(post, config), config.isQuietHours());
   }
   recordPromotion(state, id, message?.message_id, today, Date.now(), config.dailyPromotionPauseMs);
   saveState(config.statePath, state);
@@ -910,7 +910,7 @@ function formatAnimeUpdateMessage(row) {
   const source = String(row.sourceLabel || '').trim();
   const lines = [`<b>${title}</b> · серия ${number}`];
   const generic = /^(?:episode|серия|эпизод)\s*#?([\d.]+)$/i.exec(episodeName);
-  if (episodeName && generic?.[1] !== String(row.episodeNumber)) lines.push(`<i>${escapeHtml(episodeName)}</i>`);
+  if (episodeName && generic?.[1] !== String(row.episodeNumber)) lines.push(escapeHtml(episodeName));
   if (source) lines.push('', escapeHtml(source));
   return lines.join('\n');
 }
@@ -937,7 +937,7 @@ async function runAnimeNotifications(state) {
       state.notifiedAnimeEpisodes = {};
 
     // Первый опрос только создаёт baseline, иначе после установки бот разошлёт старые серии.
-    if (!state.animeUpdatesInitialized) {
+    if (!state.animeUpdatesInitialized || config.controls?.anime === false) {
       for (const row of valid) state.notifiedAnimeEpisodes[animeEpisodeKey(row)] = Date.now();
       state.animeUpdatesInitialized = true;
       saveState(config.statePath, state);
@@ -954,10 +954,10 @@ async function runAnimeNotifications(state) {
       const text = formatAnimeUpdateMessage(row);
       const opts = {
         parse_mode: 'HTML',
-        message_thread_id: config.telegramAnimeThreadId,
+        disable_notification: config.isQuietHours(),
         reply_markup: { inline_keyboard: [[{
-          text: 'Смотреть на TOMILO ANI ↗',
-          url: `${config.animeSiteUrl}/${encodeURIComponent(slug)}/watch/${encodeURIComponent(String(row.episodeNumber))}`,
+          text: '▶ Смотреть серию',
+          url: `${config.animeSiteUrl}/${encodeURIComponent(slug)}/watch/${encodeURIComponent(String(row.episodeNumber))}?utm_source=telegram`,
         }]] },
       };
       let poster = null;
@@ -972,7 +972,10 @@ async function runAnimeNotifications(state) {
       let photoPayload = poster;
       let generatedCard = false;
       try {
-        photoPayload = await generateAnimeUpdateCard({
+        photoPayload = poster
+          ? await require('./release-cover').releaseCover(poster, String(Number(row.episodeNumber)), 1, false,
+              { anime: true, adaptive: config.controls?.adaptive !== false })
+          : await generateAnimeUpdateCard({
           poster, title: row.titleName, episodeNumber: row.episodeNumber,
           episodeName: row.episodeName, sourceLabel: row.sourceLabel,
         });
@@ -980,13 +983,18 @@ async function runAnimeNotifications(state) {
       } catch (error) {
         console.warn('Не удалось создать карточку серии:', error.message);
       }
-      await sendPhotoOrMessage({
-        photoPayload,
-        text,
-        opts,
-        chatId: config.telegramAnimeChatId,
-        fileOpts: generatedCard ? { filename: 'anime-update.jpg', contentType: 'image/jpeg' } : undefined,
-      });
+      await waitForMessageSlot();
+      try {
+        await require('./rich-chapter').publishRichChapter(bot, {
+          chatId: config.telegramAnimeChatId, photoPayload, text, opts,
+        });
+      } catch (error) {
+        if (![400, 404].includes(error.response?.body?.error_code)) throw error;
+        await sendPhotoOrMessage({
+          photoPayload, text, opts, chatId: config.telegramAnimeChatId,
+          fileOpts: generatedCard ? { filename: 'anime-update.jpg', contentType: 'image/jpeg' } : undefined,
+        });
+      }
       state.notifiedAnimeEpisodes[key] = Date.now();
       saveState(config.statePath, state);
       // Keep persistent state compact while retaining ample duplicate protection.
@@ -1156,6 +1164,7 @@ async function run() {
       titleName: row.title || "Без названия",
       titleSlug: row.slug || "",
       title: {
+        _id: row.titleId || row._id || row.id,
         name: row.title,
         slug: row.slug,
         coverImage: row.cover,
@@ -1311,7 +1320,8 @@ async function run() {
       const numbers = formatRanges(groupIntoRanges(event.numbers), event.count);
       let photoPayload = original;
       try {
-        photoPayload = await require('./release-cover').releaseCover(original, numbers, event.count, parseInt(finalTitleInfo.ageLimit, 10) >= 18);
+        photoPayload = await require('./release-cover').releaseCover(original, numbers, event.count, parseInt(finalTitleInfo.ageLimit, 10) >= 18,
+          { adaptive: config.controls?.adaptive !== false });
       } catch (error) {
         console.warn('[CHAPTER] Using original cover:', error.name);
       }
@@ -1334,6 +1344,12 @@ async function run() {
         ),
       };
 
+      const buttons = opts.reply_markup.inline_keyboard;
+      buttons[0][0].url += '?utm_source=telegram';
+      const titleId = t._id || t.id || title._id;
+      if (config.controls?.follow !== false && config.botUsername && /^[a-f0-9]{24}$/i.test(titleId)) {
+        buttons.push([{ text: '🔔 Подписаться', url: `https://t.me/${config.botUsername}?start=follow_${titleId}` }]);
+      }
       // Последняя проверка перед запросом к Telegram. При любом повторе от API
       // эта пара «тайтл + глава» уже не сможет уйти вторым сообщением.
       const chaptersStillNew = newChapters.filter(
@@ -1355,7 +1371,7 @@ async function run() {
         await syncChapterMessages({
           state, key, today, destinations, chapters: chaptersToShow,
           photoPayload, text: telegramText, opts, bot, sendPhotoOrMessage, waitForMessageSlot,
-          rich: true, onPublished: addRandomPostReaction,
+          rich: true, discussionUsername: config.groupUsername, onPublished: addRandomPostReaction,
           persist: () => saveState(config.statePath, state),
         });
         if (milestoneNumbers.length > 0) {
@@ -1606,6 +1622,8 @@ async function main() {
   serverMonitor?.start();
   if (config.telegramEnabled) {
     const forward = require('./assistant-stream').assistantStream(config.telegramBotToken);
+    config.botUsername = (await bot.getMe()).username;
+    if (config.botApiSecret) await require('./bot-runtime').startRuntime({ bot, apiFetch, config, waitForMessageSlot, getMoscowDate });
     setupProfileBot(bot, { apiFetch, config, waitForMessageSlot, forward });
     await require('./club').setupClub(bot, { apiFetch, config, forward, waitForMessageSlot }).catch(error => console.warn('[CLUB] setup failed',error.code));
     bot.on('polling_error', error => console.error('[PROFILE] Polling error:', error.code || 'unknown'));

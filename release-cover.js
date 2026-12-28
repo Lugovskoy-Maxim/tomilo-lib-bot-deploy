@@ -26,10 +26,33 @@ function layout(numbers, count) {
           : "глав";
   return [parts[0], "ещё " + extra + " " + word];
 }
-async function releaseCover(cover, numbers, count, adult = false) {
+// Group saturated pixels by hue. A light tint keeps numbers legible on the dark fade.
+function accentFor(image) {
+  const sampler = createCanvas(32, 32).getContext("2d");
+  sampler.drawImage(image, 0, 0, 32, 32);
+  const pixels = sampler.getImageData(0, 0, 32, 32).data;
+  const bins = Array.from({length: 12}, () => [0, 0, 0, 0]);
+  for (let i = 0; i < pixels.length; i += 4) {
+    const [r, g, b] = pixels.subarray(i, i + 3);
+    const hi = Math.max(r,g,b), lo = Math.min(r,g,b), d = hi - lo;
+    if (hi < 65 || d < 36 || pixels[i + 3] < 128) continue;
+    const hue = hi === r ? (g-b)/d : hi === g ? 2+(b-r)/d : 4+(r-g)/d;
+    const bin = bins[(Math.round(hue * 2) + 12) % 12];
+    bin[0] += d;
+    bin[1] += r - lo;
+    bin[2] += g - lo;
+    bin[3] += b - lo;
+  }
+  const [weight,...rgb] = bins.sort((a,b) => b[0]-a[0])[0];
+  if (weight < 1200) return "#ff7765";
+  const tint = rgb[2] > rgb[1] && rgb[0] < weight / 2 ? 154 : 120;
+  return "rgb(" + rgb.map(c => Math.round(tint+(255-tint)*c/weight)).join(",") + ")";
+}
+async function releaseCover(cover, numbers, count, adult = false, { anime = false, adaptive = true } = {}) {
   if (!cover || !numbers) return cover;
   const image = await loadImage(cover);
   const { width, height } = image;
+  const accent = adaptive ? accentFor(image) : "#ff7765";
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext("2d");
   ctx.drawImage(image, 0, 0);
@@ -44,9 +67,9 @@ async function releaseCover(cover, numbers, count, adult = false) {
   gradient.addColorStop(1, "#080910fa");
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 670, right, 350);
-  await drawWordmark(ctx, adult ? "nsfw" : "lib", 35, 930, adult ? 26 : 31);
+  await drawWordmark(ctx, anime ? "ani" : adult ? "nsfw" : "lib", 35, 930, adult ? 26 : 31);
   if (adult) {
-    ctx.fillStyle = "#ff7765";
+    ctx.fillStyle = accent;
     ctx.beginPath();
     ctx.roundRect(35, 853, 90, 52, 10);
     ctx.fill();
@@ -54,7 +77,7 @@ async function releaseCover(cover, numbers, count, adult = false) {
     ctx.fillStyle = "#101321";
     ctx.fillText("18+", 47, 891);
   }
-  ctx.fillStyle = "#ff594e";
+  ctx.fillStyle = accent;
   ctx.fillRect(35, 978, adult ? 235 : 222, 6);
   ctx.textAlign = "right";
   ctx.shadowColor = "#080a15";
@@ -62,8 +85,8 @@ async function releaseCover(cover, numbers, count, adult = false) {
   ctx.shadowOffsetY = 4 * scale;
   ctx.font = '31px "Release Text"';
   ctx.fillStyle = "#fff";
-  ctx.fillText(count === 1 ? "НОВАЯ ГЛАВА" : "НОВЫЕ ГЛАВЫ", right - 34, 839);
-  ctx.fillStyle = "#ff7765";
+  ctx.fillText(anime ? "НОВАЯ СЕРИЯ" : count === 1 ? "НОВАЯ ГЛАВА" : "НОВЫЕ ГЛАВЫ", right - 34, 839);
+  ctx.fillStyle = accent;
   ctx.font = '132px "Release Number"';
   const lines = layout(numbers, count);
   if (lines.length === 1) ctx.fillText(lines[0], right - 36, 987, right - 335);

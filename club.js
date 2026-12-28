@@ -82,6 +82,7 @@ async function setupClub(
     });
     return;
   }
+  config.groupUsername = group.username;
   const chat = group.id;
   const file = path.join(path.dirname(config.statePath), "reader-club.json");
   const state = fs.existsSync(file)
@@ -284,7 +285,7 @@ async function setupClub(
       }
       if (!msg.from || msg.sender_chat || msg.from.is_bot) return;
       const id = msg.from.id;
-      if (spam(msg)) {
+      if (config.controls?.moderation !== false && spam(msg)) {
         const member = await bot.getChatMember(chat, id);
         if (["member", "restricted"].includes(member.status))
           return bot.deleteMessage(chat, msg.message_id);
@@ -316,6 +317,9 @@ async function setupClub(
             "Настроить уведомления о главах из закладок можно в личном чате.",
             keyboard("Уведомления", launch(me, cmd)),
           );
+        if ((cmd === "top" && config.controls?.tops === false) ||
+            (cmd === "quiz" && config.controls?.quizzes === false))
+          return await say("Сейчас эта команда отключена.");
         if (cmd === "top")
           return await publish(arg === "week" ? "week" : "day", chat, opts);
         if (cmd === "quiz") return await quiz(opts);
@@ -378,7 +382,7 @@ async function setupClub(
           .catch(log);
       }
       const slot = schedule(Date.now());
-      if (slot && slot.date + slot.period !== state.posted) {
+      if (config.controls?.tops !== false && slot && slot.date + slot.period !== state.posted) {
         await publish(slot.period, config.telegramChatId);
         state.posted = slot.date + slot.period;
         save();

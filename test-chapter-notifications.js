@@ -174,3 +174,18 @@ test('rich messages without cover keep the reading and hidden guide links', asyn
   assert.ok(blocks[1].buttons[0].url.endsWith('/chapter/chapter-id'));
   assert.equal(blocks[2].buttons[0].url, 'https://t.me/guide');
 });
+
+test('discussion goes to the delivered topic message once, without changing the forwarded buttons', async () => {
+  const {args,calls} = fixture();
+  args.rich = true;
+  args.discussionUsername = 'tomilo_lib_ru';
+  args.bot._request = async (method, {formData}) => {
+    calls.push([method, JSON.parse(formData.rich_message).blocks.at(-1).buttons]);
+    return { message_id: 35 };
+  };
+  await syncChapterMessages(args);
+  await syncChapterMessages(args);
+  assert.deepEqual(calls.map(c=>c[0]), ['sendRichMessage','forward','editMessageText']);
+  assert.equal(calls[2][1][0].url, 'https://t.me/tomilo_lib_ru/44/11');
+  assert.equal(args.opts.reply_markup.inline_keyboard.length, 1);
+});

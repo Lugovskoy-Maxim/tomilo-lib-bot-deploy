@@ -87,7 +87,7 @@ async function forwardChapter({ state, storageKey, existing, source, target, tod
 }
 
 async function syncChapterMessages({ state, key, today, destinations, chapters,
-  photoPayload, text, opts, bot, sendPhotoOrMessage, waitForMessageSlot, persist, rich = false, onPublished }) {
+  photoPayload, text, opts, bot, sendPhotoOrMessage, waitForMessageSlot, persist, rich = false, discussionUsername, onPublished }) {
   state.telegramTitleMessages ||= {};
   // Одинаковый формат для обоих получателей, включая лимиты Telegram.
   const photo = photoPayload && (rich || text.length <= 1024) ? photoPayload : null;
@@ -104,6 +104,23 @@ async function syncChapterMessages({ state, key, today, destinations, chapters,
       if (!source?.messageId || source.fingerprint !== fingerprint) throw new Error('Channel post missing');
       await forwardChapter({ state, storageKey, existing, source, target, today,
         bot, opts, waitForMessageSlot, persist });
+      const copy = state.telegramTitleMessages[storageKey];
+      if (source.rich && discussionUsername && copy?.messageId && source.discussionId !== copy.messageId) {
+        const path = [discussionUsername, target.threadId, copy.messageId].filter(Boolean).join('/');
+        const rows = opts.reply_markup.inline_keyboard.map(row => [...row]);
+        const button = { text: 'Обсудить', url: 'https://t.me/' + path };
+        if (rows.at(-1)?.[0]?.url.includes('?start=follow_')) rows.at(-1).push(button);
+        else rows.push([button]);
+        try {
+          await waitForMessageSlot();
+          await publishRichChapter(bot, { chatId: source.chatId, messageId: source.messageId,
+            photoPayload: photo, text, opts: { ...opts, reply_markup: { inline_keyboard: rows } } });
+          source.discussionId = copy.messageId;
+          persist();
+        } catch (e) {
+          console.warn('[CHAPTER] Discussion shortcut unavailable', e.code);
+        }
+      }
       continue;
     }
     if (existing?.fingerprint === fingerprint) continue;

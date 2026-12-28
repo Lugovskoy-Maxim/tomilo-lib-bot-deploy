@@ -50,3 +50,21 @@ for (const input of ['/start', '👤 Профиль', '🔔 Уведомлени
     assert.deepEqual(replies[1].inline_keyboard.map(([b]) => b.style), ['primary', 'success', 'danger', 'primary']);
   });
 }
+
+test('title deep link checks before opting in and never accepts another sender', async () => {
+  const id = 'a'.repeat(24);
+  const f = fixture();
+  await f.onMessage(message('/start follow_' + id));
+  assert.deepEqual(f.calls[0], ['api','/telegram/bot/follow',{ telegramUserId:42,titleId:id,action:'check' }]);
+  const data = f.calls[1][3].reply_markup.inline_keyboard[0][0].callback_data;
+  const query = {id:'q', message:{ ...message(''),message_id:7 }, data};
+  await f.onCallback({...query,from:{id:99}});
+  assert.equal(f.calls.filter(c=>c[0]==='api').length,1);
+  await f.onCallback({...query,from:{id:42}});
+  assert.deepEqual(f.calls.filter(c=>c[0]==='api')[1][2],{telegramUserId:42,titleId:id,action:'follow'});
+});
+test('daily opens the task page inside the Mini App', async () => {
+  const f = fixture();
+  await f.onMessage(message('/daily'));
+  assert.match(f.calls[0][3].reply_markup.inline_keyboard[0][0].web_app.url,/telegram\?tab=daily$/);
+});
