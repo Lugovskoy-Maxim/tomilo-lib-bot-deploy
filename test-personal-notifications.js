@@ -14,7 +14,8 @@ for (const soundEnabled of [true, false]) {
 }
 test('photo includes chapter caption and respects muted setting', async () => {
   const original = global.fetch;
-  global.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(3) });
+  const bytes = await require('sharp')({ create: { width: 40, height: 60, channels: 3, background: 'red' } }).webp().toBuffer();
+  global.fetch = async () => ({ ok: true, arrayBuffer: async () => bytes });
   let options;
   try {
     await sendPersonalNotification({ sendPhoto: async (_, __, opts) => { options = opts; } }, { chatId: 42, soundEnabled: false, titleName: '<Title>', chapterNumber: 5, coverImage: 'https://example.com/cover.jpg' });
@@ -30,7 +31,7 @@ test('premium notification opens the chapter and retains access conditions', asy
   await sendPersonalNotification({ sendMessage: async (_, text, opts) => {
     assert.match(text, /Premium.*25 монет/);
     const [[button]] = opts.reply_markup.inline_keyboard;
-    assert.equal(button.style, 'primary');
+    assert.equal(button.style, undefined);
     assert.equal(button.text, '📖 Начать читать');
     assert.ok(button.url.endsWith('/titles/book/chapter/id42'));
   } }, { chatId: 42, isPaid: true, unlockPrice: 25, titleSlug: 'book', chapterId: 'id42' });

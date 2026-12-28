@@ -8,7 +8,7 @@ const { waitForMessageSlot } = require('./message-rate-limiter');
 // несуществующий маршрут каждые несколько минут и не засоряем лог.
 let personalQueueUnsupported = false;
 
-const { readingButton, chapterCaption } = require('./reading-card');
+const { readingButton, chapterCaption, originalCover } = require('./reading-card');
 
 function formatPersonalChapterMessage(item) {
   const details = [];
@@ -119,7 +119,7 @@ async function sendPersonalNotification(bot, item) {
   };
   const imageUrls = getImageUrls(item.coverImage);
   const photoPayload = imageUrls.length
-    ? await fetchImageBufferFromUrls(imageUrls)
+    ? await originalCover(imageUrls, url => fetchImageBufferFromUrls([url]))
     : null;
 
   if (photoPayload && text.length <= 1024) {

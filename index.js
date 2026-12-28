@@ -5,7 +5,7 @@ const path = require("path");
 const dns = require("dns");
 const config = require("./config");
 const { loadState, saveState } = require("./state");
-const { readingButton, chapterCaption } = require("./reading-card");
+const { readingButton, chapterCaption, originalCover } = require("./reading-card");
 const { chapterDestinations, dailyChapterMessages, syncChapterMessages } = require("./chapter-notifications");
 const { chapterEvent } = require('./chapter-event');
 const { fetchChapterUpdates } = require("./chapter-updates");
@@ -17,7 +17,6 @@ const { runSupportNotifications } = require('./support-notifications');
 const { isMaxEnabled, sendOrEditMaxMessage } = require("./max");
 const { waitForMessageSlot } = require("./message-rate-limiter");
 const androidReleasePromo = require("./android-release-promo");
-const ImageGenerator = require("./image-generator");
 const { downloadCover } = require("./cover-source");
 const MonthlyLeadersCard = require('./monthly-leaders-card');
 const CommunityCard = require('./community-card');
@@ -33,11 +32,6 @@ const serverMonitor = bot && config.monitorEnabled ? createMonitor({ bot, config
 function reportMonitorError(category) {
   serverMonitor?.reportError(category).catch(() => console.error('[MONITOR] Error alert delivery failed'));
 }
-const postImageGenerator = new ImageGenerator({
-    cardTheme: config.cardTheme,
-  siteName: "Tomilo Lib",
-  siteUrl: config.siteUrl,
-});
 const monthlyLeadersCard = new MonthlyLeadersCard();
 const { absoluteMediaUrl, mediaCandidates } = require('./card-media');
 const communityCard = new CommunityCard();
@@ -970,43 +964,6 @@ async function fetchImageBuffer(url, timeoutMs = 15000) {
   }
 }
 
-/** Пробует скачать картинку по списку URL (сервер, облако); возвращает буфер первого успешного. */
-async function fetchImageBufferFromUrls(urls, timeoutMs = 15000) {
-  if (!Array.isArray(urls) || urls.length === 0) return null;
-  for (const url of urls) {
-    const buf = await fetchImageBuffer(url, timeoutMs);
-    if (buf) return buf;
-  }
-  return null;
-}
-
-function coverCachePath(titleSlug, titleName, chapterNumber, ageLimit) {
-  const safeTitle = String(titleSlug || titleName || "title")
-    .toLowerCase()
-    .replace(/[^a-z0-9а-яё_-]+/gi, "-")
-    .replace(/^-+|-+$/g, "") || "title";
-  return path.join(config.coverCacheDir, `v10-${config.cardTheme}-${parseInt(ageLimit, 10) >= 18 ? 'nsfw' : 'lib'}-${safeTitle}-${Number(chapterNumber) || "latest"}.jpg`);
-}
-
-function readCachedCover(titleSlug, titleName, chapterNumber, ageLimit) {
-  try {
-    const cachePath = coverCachePath(titleSlug, titleName, chapterNumber, ageLimit);
-    return fs.existsSync(cachePath) ? fs.readFileSync(cachePath) : null;
-  } catch (error) {
-    if (DEBUG) console.warn("Cover cache read failed:", error.message);
-    return null;
-  }
-}
-
-function saveCachedCover(titleSlug, titleName, chapterNumber, image, ageLimit) {
-  if (!Buffer.isBuffer(image)) return;
-  try {
-    fs.mkdirSync(config.coverCacheDir, { recursive: true });
-    fs.writeFileSync(coverCachePath(titleSlug, titleName, chapterNumber, ageLimit), image);
-  } catch (error) {
-    console.warn("Cover cache save failed:", error.message);
-  }
-}
 
 /**
  * Лента как на сайте: lastUpdate учитывает freeAt (открытие всем) и премиум (updatedAt до freeAt),
@@ -1164,51 +1121,6 @@ async function fetchTitleBySlug(slug) {
   } catch {
     return null;
   }
-}
-
-/**
- * Ночью Telegram не получает сообщений, но заранее готовим небольшую очередь
- * карточек. Файлы лежат в persistent volume и будут использованы утром даже
- * при недоступном в тот момент CDN обложек.
- */
-async function prewarmQuietHoursCovers() {
-  if (!config.useEnhancedCovers) return;
-  const updates = await fetchAllChapterUpdates();
-  let prepared = 0;
-  for (const row of updates) {
-    if (prepared >= config.maxPublicNotificationsPerRun) break;
-    const numbers = (Array.isArray(row.chapters) && row.chapters.length
-      ? row.chapters
-      : [row.chapterNumber])
-      .map(Number)
-      .filter((number) => Number.isFinite(number) && number > 0);
-    const chapterNumber = numbers.length ? Math.max(...numbers) : null;
-    const titleName = row.title || "Без названия";
-    if (!chapterNumber) continue;
-
-    const fullTitle = row.slug ? await fetchTitleBySlug(row.slug) : null;
-    const title = fullTitle || { name: titleName, coverImage: row.cover };
-    if (readCachedCover(row.slug, titleName, chapterNumber, title.ageLimit)) continue;
-    const source = await fetchImageBufferFromUrls([...new Set([...mediaCandidates(title.coverImage), ...getImageUrls(title)])]);
-    try {
-      const card = await postImageGenerator.generateTitleCover({
-        ...title,
-        name: titleName,
-        coverImage: source,
-        event: chapterEvent({},[chapterNumber],{milestones:[]}),
-        chapterNumber,
-      });
-      // В кэш сохраняем только карточку с настоящей обложкой. Если CDN был
-      // временно недоступен, следующий запуск сможет повторить загрузку.
-      if (source) {
-        saveCachedCover(row.slug, titleName, chapterNumber, card, title.ageLimit);
-        prepared += 1;
-      }
-    } catch (error) {
-      console.warn(`Quiet-hours cover generation failed (${titleName}):`, error.message);
-    }
-  }
-  if (prepared > 0) console.log(`Prepared ${prepared} cover card(s) during quiet hours`);
 }
 
 /** Лидерборд: топ тайтлов по рейтингу или просмотрам. Возвращает [{ slug, name, position, value }]. */
@@ -1501,54 +1413,17 @@ async function run() {
         ...mediaCandidates(title.coverImage)])];
       if (DEBUG && imageUrls.length > 0)
         console.log("Image URLs:", imageUrls[0].slice(0, 80) + "…");
-      const latestChapterNumber = chaptersToShow[chaptersToShow.length - 1]?.chapterNumber;
-      // Nightly cache contains only normal chapter artwork. Never reuse it for event cards.
-      const cacheable = event.kind === 'single' && !event.free;
-      const usePoster = config.useEnhancedCovers && (!cacheable || parseInt(finalTitleInfo.ageLimit, 10) >= 18);
-      const cachedPhoto = usePoster && cacheable
-        ? readCachedCover(titleSlug, titleName, latestChapterNumber, finalTitleInfo.ageLimit)
-        : null;
-      let photoPayload = cachedPhoto;
-      let sourceCover = null;
-      if (photoPayload && DEBUG) console.log(`Using cached cover: ${titleName} ch.${latestChapterNumber}`);
-      if (!photoPayload && imageUrls.length > 0) {
-        sourceCover = await fetchImageBufferFromUrls(imageUrls);
-        photoPayload = sourceCover;
-        if (sourceCover) {
-          if (DEBUG)
-            console.log("Cover downloaded, size:", photoPayload.length);
-        } else {
-          if (DEBUG) console.log("Image fetch failed for all URLs");
-          else
-            console.log(
-              "Cover fetch failed (check IMAGE_BASE_URL / IMAGE_CLOUD_BASE_URL):",
-              imageUrls[0].slice(0, 60) + "…",
-            );
-        }
-      } else if (!photoPayload && imageUrls.length === 0) {
-        console.log(
-          "No cover for this title (set cover in admin for the title)",
-        );
-      }
-      // Даже если исходная обложка недоступна, отправляем фирменную карточку,
-      // а не текст без изображения.
-      if (config.useEnhancedCovers && (usePoster || !sourceCover) && !cachedPhoto) {
-        try {
-          photoPayload = await postImageGenerator.generateTitleCover({
-            ...finalTitleInfo, event, views:eventTitle.views, averageRating:eventTitle.averageRating,
-            name: titleName,
-            coverImage: photoPayload,
-            chapterNumber: latestChapterNumber,
-            chapterLabel: formatChaptersLine(chaptersToShow, { forceRange: isNewTitleOnSite })
-              .match(/<b>([^<]+)<\/b>/)?.[1],
-          });
-          if (sourceCover && cacheable) {
-            saveCachedCover(titleSlug, titleName, latestChapterNumber, photoPayload, finalTitleInfo.ageLimit);
-          }
-        } catch (coverError) {
-          console.warn("Enhanced cover generation failed; sending original:", coverError.message);
-        }
-      }
+      // Preserve the publisher's cover for every Telegram release, including debuts and batches.
+      const photoPayload = await originalCover(imageUrls, fetchImageBuffer);
+      const telegramText = chapterCaption(titleName, event.label, [
+        parseInt(finalTitleInfo.ageLimit, 10) >= 18 && "🔞 18+",
+        bundle.isHiddenChapter && "🔒 Включите скрытые главы в настройках профиля.",
+        updateHighlight === "premium" && "⭐ Премиум-доступ. Условия открытия указаны на сайте.",
+        updateHighlight === "went_free" && "🔓 Теперь доступно бесплатно.",
+        event.kind === "finale" && "🏁 Финал истории",
+        event.kind === "return" && "🌙 Возвращение после перерыва",
+        event.kind === "milestone" && "👑 Юбилейная глава",
+      ], { count: event.count, debut: isNewTitleOnSite, free: event.free });
       const opts = {
         parse_mode: "HTML",
         ...readingButton(
@@ -1579,7 +1454,7 @@ async function run() {
       try {
         await syncChapterMessages({
           state, key, today, destinations, chapters: chaptersToShow,
-          photoPayload, text, opts, bot, sendPhotoOrMessage, waitForMessageSlot,
+          photoPayload, text: telegramText, opts, bot, sendPhotoOrMessage, waitForMessageSlot,
           persist: () => saveState(config.statePath, state),
         });
         if (milestoneNumbers.length > 0) {

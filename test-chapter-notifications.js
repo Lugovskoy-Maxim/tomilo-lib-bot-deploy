@@ -110,3 +110,13 @@ test('reading button falls back to title and keeps hidden guide', () => {
   assert.equal(rows[0][0].url, 'https://example.org/titles/a%20b');
   assert.equal(rows[1][0].url, 'https://t.me/guide');
 });
+test('new title uses the original portrait and a two-line caption for a batch', async () => {
+  const { originalCover, chapterCaption } = require('./reading-card');
+  const sharp = require('sharp');
+  const bytes = await sharp({ create: { width: 400, height: 600, channels: 3, background: 'blue' } }).webp().toBuffer();
+  const cover = await originalCover(['bad', 'good'], url => url === 'bad' ? Buffer.from('broken') : bytes);
+  const { width, height, format } = await sharp(cover).metadata();
+  assert.deepEqual([width, height, format], [400, 600, 'jpeg']);
+  assert.equal(chapterCaption('Вторая жизнь злодейки', '1–2', [], { count: 2, debut: true }),
+    '🔥 Новый тайтл «Вторая жизнь злодейки»! <b>Главы 1–2</b>\nНажмите кнопку ниже, чтобы начать чтение 👇');
+});
