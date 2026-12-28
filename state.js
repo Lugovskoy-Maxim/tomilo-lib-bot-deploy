@@ -20,6 +20,7 @@ function loadState(statePath) {
       // Точные отпечатки опубликованных уведомлений: «тайтл + глава».
       // Нужны как вторая линия защиты, если API повторно отдаёт старую запись.
       sentChapterEvents: data.sentChapterEvents && typeof data.sentChapterEvents === 'object' ? data.sentChapterEvents : {},
+      animeScannedAt: Number(data.animeScannedAt) || 0,
       animeUpdatesInitialized: data.animeUpdatesInitialized === true,
       notifiedAnimeEpisodes: data.notifiedAnimeEpisodes && typeof data.notifiedAnimeEpisodes === 'object' ? data.notifiedAnimeEpisodes : {},
       // Тайтлы, для которых уже публиковался первичный анонс импорта.
@@ -83,6 +84,7 @@ function saveState(statePath, state) {
     notifiedMilestones: state.notifiedMilestones,
     notifiedChapters: state.notifiedChapters,
     sentChapterEvents: state.sentChapterEvents,
+    animeScannedAt: state.animeScannedAt,
     animeUpdatesInitialized: state.animeUpdatesInitialized,
     notifiedAnimeEpisodes: state.notifiedAnimeEpisodes,
     announcedTitleImports: state.announcedTitleImports,

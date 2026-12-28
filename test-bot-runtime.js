@@ -33,3 +33,31 @@ test('only announces new enabled APK versions, escapes notes and tracks the Tele
   await refreshRuntime(deps);
   assert.equal(calls.length,2);
 });
+
+const { newEpisodes, episodeLabel } = require('./anime-releases');
+test('one feed row expands into a batch of new playable episodes without resending the archive', async () => {
+  const state = { animeScannedAt: 2000, notifiedAnimeEpisodes: {'anime:2': 1000} };
+  const date = t => new Date(t).toISOString();
+  const row = { titleSlug: 'anime', episodeNumber: 6, updatedAt: date(7000) };
+  const episodes = Array.from({length:6}, (_, i) => ({
+    number:i+1, updatedAt:date(1000*(i+1)), sources:i===4?[]:[{}],
+  }));
+  const request = async url => {
+    assert.equal(url,'https://site/api/anime/anime');
+    return {ok:true,json:async()=>({episodes})};
+  };
+  const numbers = await newEpisodes(row,state,'https://site/api',request);
+  assert.deepEqual(numbers,[3,4,6]);
+  assert.equal(episodeLabel(numbers),'3–4, 6');
+  for(const n of numbers) state.notifiedAnimeEpisodes['anime:'+n]=7000;
+  assert.deepEqual(await newEpisodes(row,state,'https://site/api',request),[]);
+  assert.deepEqual(await newEpisodes({...row,episodeNumber:1,updatedAt:date(1000)},state,'',()=>assert.fail()),[]);
+  assert.equal(episodeLabel([4,5,6,7]),'4–7');
+});
+test('new episodes respect public playback and title restrictions',async()=>{
+  const row = {titleSlug:'anime',episodeNumber:1};
+  const state = {notifiedAnimeEpisodes:{}};
+  const request = async()=>({ok:true,json:async()=>({data:{isCopyrightRestricted:true,episodes:[{number:1,sources:[{}]}]}})});
+  assert.deepEqual(await newEpisodes(row,state,'https://site/api',request),[]);
+  await assert.rejects(newEpisodes(row,state,'https://site/api',async()=>({status:503,ok:false})));
+});

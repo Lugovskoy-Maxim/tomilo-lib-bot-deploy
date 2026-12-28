@@ -85,15 +85,17 @@ async function releaseCover(cover, numbers, count, adult = false, { anime = fals
   ctx.shadowOffsetY = 4 * scale;
   ctx.font = '31px "Release Text"';
   ctx.fillStyle = "#fff";
-  ctx.fillText(anime ? "НОВАЯ СЕРИЯ" : count === 1 ? "НОВАЯ ГЛАВА" : "НОВЫЕ ГЛАВЫ", right - 34, 839);
+  ctx.fillText(anime ? (count === 1 ? "НОВАЯ СЕРИЯ" : "НОВЫЕ СЕРИИ") : count === 1 ? "НОВАЯ ГЛАВА" : "НОВЫЕ ГЛАВЫ", right - 34, 839);
   ctx.fillStyle = accent;
   ctx.font = '132px "Release Number"';
-  const lines = layout(numbers, count);
+  const lines = anime
+    ? numbers.length > 12 ? [numbers.split(", ")[0], "всего " + count] : [numbers]
+    : layout(numbers, count);
   if (lines.length === 1) ctx.fillText(lines[0], right - 36, 987, right - 335);
   else {
     ctx.font = '69px "Release Number"';
     ctx.fillText(lines[0], right - 36, 913, right - 335);
-    if (lines[1].startsWith("ещё")) {
+    if (anime || lines[1].startsWith("ещё")) {
       ctx.font = '42px "Release Text"';
       ctx.fillStyle = "#fff";
     }

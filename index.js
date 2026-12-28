@@ -903,15 +903,15 @@ function animeEpisodeKey(row) {
   return slug && Number.isFinite(number) && number > 0 ? `${slug}:${number}` : '';
 }
 
-function formatAnimeUpdateMessage(row) {
+function formatAnimeUpdateMessage(row, numbers) {
   const title = escapeHtml(row.titleName || 'Новое аниме');
-  const number = escapeHtml(String(row.episodeNumber));
+  const number = require('./anime-releases').episodeLabel(numbers);
   const episodeName = String(row.episodeName || '').trim();
   const source = String(row.sourceLabel || '').trim();
-  const lines = [`<b>${title}</b> · серия ${number}`];
+  const lines = [`<b>${title}</b> · ${numbers.length > 1 ? 'серии' : 'серия'} ${number}`];
   const generic = /^(?:episode|серия|эпизод)\s*#?([\d.]+)$/i.exec(episodeName);
-  if (episodeName && generic?.[1] !== String(row.episodeNumber)) lines.push(escapeHtml(episodeName));
-  if (source) lines.push('', escapeHtml(source));
+  if (numbers.length === 1 && episodeName && generic?.[1] !== String(row.episodeNumber)) lines.push(escapeHtml(episodeName));
+  if (numbers.length === 1 && source) lines.push('', escapeHtml(source));
   return lines.join('\n');
 }
 
@@ -931,6 +931,7 @@ async function fetchLatestAnimeUpdates() {
 async function runAnimeNotifications(state) {
   if (!config.telegramEnabled || !config.notifyAnimeUpdates || !config.telegramAnimeChatId) return;
   try {
+    const scanStart = Date.now();
     const updates = await fetchLatestAnimeUpdates();
     const valid = updates.filter(row => animeEpisodeKey(row));
     if (!state.notifiedAnimeEpisodes || typeof state.notifiedAnimeEpisodes !== 'object')
@@ -940,24 +941,34 @@ async function runAnimeNotifications(state) {
     if (!state.animeUpdatesInitialized || config.controls?.anime === false) {
       for (const row of valid) state.notifiedAnimeEpisodes[animeEpisodeKey(row)] = Date.now();
       state.animeUpdatesInitialized = true;
+      state.animeScannedAt = scanStart;
       saveState(config.statePath, state);
       console.log(`Anime updates baseline initialized (${valid.length} current episodes)`);
       return;
     }
 
+    let complete = true;
     const fresh = valid
-      .filter(row => !state.notifiedAnimeEpisodes[animeEpisodeKey(row)])
       .sort((a, b) => new Date(a.updatedAt || 0).getTime() - new Date(b.updatedAt || 0).getTime());
     for (const row of fresh) {
-      const key = animeEpisodeKey(row);
+      let numbers;
+      try {
+        numbers = await require('./anime-releases').newEpisodes(row, state, config.apiUrl);
+      } catch (e) {
+        complete = false;
+        console.warn('[ANIME] Episode list unavailable', e.name);
+        continue;
+      }
+      if (!numbers.length) continue;
+      const label = require('./anime-releases').episodeLabel(numbers);
       const slug = String(row.titleSlug);
-      const text = formatAnimeUpdateMessage(row);
+      const text = formatAnimeUpdateMessage(row, numbers);
       const opts = {
         parse_mode: 'HTML',
         disable_notification: config.isQuietHours(),
         reply_markup: { inline_keyboard: [[{
-          text: '▶ Смотреть серию',
-          url: `${config.animeSiteUrl}/${encodeURIComponent(slug)}/watch/${encodeURIComponent(String(row.episodeNumber))}?utm_source=telegram`,
+          text: numbers.length === 1 ? '▶ Смотреть серию' : '▶ Смотреть с серии ' + numbers[0],
+          url: `${config.animeSiteUrl}/${encodeURIComponent(slug)}/watch/${encodeURIComponent(String(numbers[0]))}?utm_source=telegram`,
         }]] },
       };
       let poster = null;
@@ -973,11 +984,11 @@ async function runAnimeNotifications(state) {
       let generatedCard = false;
       try {
         photoPayload = poster
-          ? await require('./release-cover').releaseCover(poster, String(Number(row.episodeNumber)), 1, false,
+          ? await require('./release-cover').releaseCover(poster, label, numbers.length, false,
               { anime: true, adaptive: config.controls?.adaptive !== false })
           : await generateAnimeUpdateCard({
-          poster, title: row.titleName, episodeNumber: row.episodeNumber,
-          episodeName: row.episodeName, sourceLabel: row.sourceLabel,
+          poster, title: row.titleName, episodeNumber: numbers[0],
+          episodeName: numbers.length === 1 ? row.episodeName : null, sourceLabel: row.sourceLabel,
         });
         generatedCard = true;
       } catch (error) {
@@ -995,7 +1006,7 @@ async function runAnimeNotifications(state) {
           fileOpts: generatedCard ? { filename: 'anime-update.jpg', contentType: 'image/jpeg' } : undefined,
         });
       }
-      state.notifiedAnimeEpisodes[key] = Date.now();
+      for (const number of numbers) state.notifiedAnimeEpisodes[slug + ':' + number] = Date.now();
       saveState(config.statePath, state);
       // Keep persistent state compact while retaining ample duplicate protection.
       const keys = Object.keys(state.notifiedAnimeEpisodes);
@@ -1003,7 +1014,11 @@ async function runAnimeNotifications(state) {
         for (const oldKey of keys.sort((a, b) => state.notifiedAnimeEpisodes[a] - state.notifiedAnimeEpisodes[b]).slice(0, keys.length - 3000))
           delete state.notifiedAnimeEpisodes[oldKey];
       }
-      console.log(`Anime update sent: ${row.titleName}, episode ${row.episodeNumber}`);
+      console.log(`Anime update sent: ${row.titleName}, episodes ${label}`);
+    }
+    if (complete) {
+      state.animeScannedAt = scanStart;
+      saveState(config.statePath, state);
     }
   } catch (error) {
     console.error('[ANIME] Update check failed:', error.message);
