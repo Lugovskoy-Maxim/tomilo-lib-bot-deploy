@@ -2,8 +2,9 @@
 // multipart transport so the photo and the buttons are part of one message.
 function richText(html) {
   const decode = value => value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-  return html.split(/(<b>[^<]*<\/b>)/g).filter(Boolean).map(part =>
-    part.startsWith('<b>') ? { type: 'bold', text: decode(part.slice(3, -4)) } : decode(part));
+  return html.split(/(<b>[^<]*<\/b>|<code>[^<]*<\/code>)/g).filter(Boolean).map(part =>
+    part.startsWith('<b>') ? { type: 'bold', text: decode(part.slice(3, -4)) } :
+    part.startsWith('<code>') ? { type: 'code', text: decode(part.slice(6,-7)) } : decode(part));
 }
 
 function publishRichChapter(bot, { chatId, photoPayload, text, opts, messageId }) {

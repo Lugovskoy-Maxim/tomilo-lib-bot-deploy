@@ -1,7 +1,5 @@
 process.env.NTBA_FIX_350 = true; // убирает DeprecationWarning при отправке Buffer
 const TelegramBot = require("node-telegram-bot-api");
-const fs = require("fs");
-const path = require("path");
 const dns = require("dns");
 const config = require("./config");
 const { loadState, saveState } = require("./state");
@@ -16,7 +14,7 @@ const { runReportNotifications } = require("./report-notifications");
 const { runSupportNotifications } = require('./support-notifications');
 const { isMaxEnabled, sendOrEditMaxMessage } = require("./max");
 const { waitForMessageSlot } = require("./message-rate-limiter");
-const androidReleasePromo = require("./android-release-promo");
+const { promotion, publishPromotion, nextPromotion, recordPromotion } = require("./promotions");
 const { downloadCover } = require("./cover-source");
 const MonthlyLeadersCard = require('./monthly-leaders-card');
 const CommunityCard = require('./community-card');
@@ -218,21 +216,6 @@ async function sendPhotoOrMessage({
   }
 }
 
-/** Публикации с локальной промо-картинкой не теряют текст, если ассет не попал в образ. */
-async function sendPromoWithLocalImage(imageName, text, opts) {
-  const imagePath = path.join(__dirname, 'assets', imageName);
-  if (!fs.existsSync(imagePath)) {
-    console.warn(`Promo image is missing: ${imagePath}; sending text only.`);
-    return sendMessageSafe(text, opts);
-  }
-  return sendPhotoOrMessage({
-    photoPayload: fs.createReadStream(imagePath),
-    text,
-    opts,
-    fileOpts: { filename: imageName, contentType: 'image/png' },
-  });
-}
-
 async function syncMaxTitleMessage(state, key, text, titleSlug, today) {
   if (!isMaxEnabled()) return;
   try {
@@ -277,109 +260,20 @@ function dailyPromoButtons(buttons) {
 
 async function runDailyPromotions(state) {
   const today = getMoscowDate();
-  let sentAny = false;
-  if (!state.dailyPromotions) state.dailyPromotions = {};
-
-  if (config.notifyDailyAppPromo && state.dailyPromotions.androidRelease !== today) {
-    const { text, imageName } = androidReleasePromo;
-    const buttons = androidReleasePromo.androidReleaseButtons(config);
-    const message = await sendPromoWithLocalImage(imageName, text, {
-      parse_mode: 'HTML',
-      ...dailyPromoButtons(buttons),
-    });
-    if (message?.message_id) {
-      state.dailyPromotions.androidReleaseMessageId = message.message_id;
-    }
-    await sendMaxBroadcast(text, undefined, buttons);
-    state.dailyPromotions.androidRelease = today;
-    saveState(config.statePath, state);
-    sentAny = true;
-    console.log('Posted daily Android release promo');
+  const id = nextPromotion(state, config, today, Date.now());
+  if (!id) return 0;
+  const post = promotion(id, config);
+  let message;
+  if (config.telegramEnabled) {
+    await waitForMessageSlot();
+    message = await publishPromotion(bot, config.telegramChatId, post, config.isQuietHours());
   }
-
-  const hiddenChaptersGuideWaitMs = Math.max(
-    0,
-    Number(state.hiddenChaptersGuideLastSentAt || 0) +
-      config.hiddenChaptersGuideIntervalMs -
-      Date.now(),
-  );
-  if (config.notifyHiddenChaptersGuide && hiddenChaptersGuideWaitMs === 0) {
-    const guideText = [
-      '<b>🔒 Не видите скрытые главы?</b>',
-      '',
-      'Их можно включить за несколько секунд:',
-      '1. Нажмите на аватар в правом верхнем углу.',
-      '2. В выпадающем меню найдите «Скрытые главы».',
-      '3. Переключите параметр в положение «Вкл».',
-      '',
-      'После этого скрытые главы станут доступны для чтения.',
-    ].join('\n');
-    const guideImagePath = path.join(__dirname, 'assets', 'hidden-chapters-guide.png');
-    const guideOptions = {
-      parse_mode: 'HTML',
-      ...dailyPromoButtons([
-        { text: 'Открыть TOMILO LIB ↗', url: config.siteUrl },
-      ]),
-    };
-
-    let guideMessage;
-    if (fs.existsSync(guideImagePath)) {
-      guideMessage = await sendPhotoOrMessage({
-        photoPayload: fs.createReadStream(guideImagePath),
-        text: guideText,
-        opts: guideOptions,
-        fileOpts: { filename: 'hidden-chapters-guide.png', contentType: 'image/png' },
-      });
-    } else {
-      console.warn('Hidden chapters guide image is missing; sending text only.');
-      guideMessage = await sendMessageSafe(guideText, guideOptions);
-    }
-    await sendMaxBroadcast(guideText, undefined, [
-      { text: 'Открыть TOMILO LIB ↗', url: config.siteUrl },
-    ]);
-    state.hiddenChaptersGuideLastSentAt = Date.now();
-    if (guideMessage?.message_id) {
-      state.hiddenChaptersGuideMessageId = guideMessage.message_id;
-    }
-    saveState(config.statePath, state);
-    sentAny = true;
-    console.log('Posted hidden chapters guide');
-  }
-
-  const supportButtons = [];
-  if (config.donateUrl) supportButtons.push({ text: 'Поддержать на Boosty 💙', url: config.donateUrl });
-  if (config.donateUrlTbank && /^https?:\/\//i.test(config.donateUrlTbank)) {
-    supportButtons.push({ text: 'Поддержать через Т-Банк ↗', url: config.donateUrlTbank });
-  }
-  const supportWaitMs = Math.max(
-    0,
-    Number(state.supportPromoLastSentAt || 0) + config.supportPromoIntervalMs - Date.now(),
-  );
-  if (config.notifyDailySupport && supportButtons.length > 0 && supportWaitMs === 0) {
-    const text = [
-      '<b>💙 Поддержите Tomilo Lib</b>', '',
-      'Ваша поддержка помогает развивать библиотеку, добавлять тайтлы и улучшать приложение.',
-      ...(config.donateUrlTbank && !/^https?:\/\//i.test(config.donateUrlTbank)
-        ? ['', `Т-Банк: <code>${escapeHtml(config.donateUrlTbank)}</code>`]
-        : []),
-    ].join('\n');
-    await sendPromoWithLocalImage('support-promo.png', text, {
-      parse_mode: 'HTML',
-      ...dailyPromoButtons(supportButtons),
-    });
-    await sendMaxBroadcast(text, undefined, supportButtons);
-    // Храним timestamp, а не только дату: следующая просьба о поддержке
-    // допустима строго спустя четыре часа после этой отправки.
-    state.supportPromoLastSentAt = Date.now();
-    saveState(config.statePath, state);
-    sentAny = true;
-    console.log(`Posted support promo; next allowed in ${Math.round(config.supportPromoIntervalMs / 3_600_000)} h`);
-  }
-  if (sentAny) {
-    state.promotionsPauseUntil = Date.now() + config.dailyPromotionPauseMs;
-    return config.dailyPromotionPauseMs;
-  }
-  return 0;
+  recordPromotion(state, id, message?.message_id, today, Date.now(), config.dailyPromotionPauseMs);
+  saveState(config.statePath, state);
+  if (message) await addRandomPostReaction(message);
+  await sendMaxBroadcast(post.text, undefined, post.reply_markup.inline_keyboard.flat());
+  console.log('Posted promotion:', id);
+  return config.dailyPromotionPauseMs;
 }
 
 function monthLeadersLabel(now = new Date(), period = config.leadersPeriod) {

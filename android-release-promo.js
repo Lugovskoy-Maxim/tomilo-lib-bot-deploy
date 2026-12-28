@@ -1,16 +1,12 @@
-const imageName = 'android-release-promo.png';
-const text = [
-  '<b>📱 Приложение Tomilo Lib для Android вышло!</b>',
-  '',
-  'Читайте мангу в приложении и продолжайте с сохранённого места.',
-  'Установите Tomilo Lib из Google Play или RuStore.',
-].join('\n');
-
-function androidReleaseButtons(config) {
-  return [
-    { text: 'Скачать в Google Play ↗', url: config.googlePlayUrl },
-    { text: 'Скачать в RuStore ↗', url: config.rustoreUrl },
-  ];
-}
-
-module.exports = { imageName, text, androidReleaseButtons };
+// Compatibility for callers that still import the Android-only template.
+const { promotion } = require("./promotions");
+const { text } = promotion("android", { siteUrl: "https://tomilo-lib.ru" });
+module.exports = {
+  imageName: "promo-android.jpg",
+  text,
+  androidReleaseButtons: (config) =>
+    promotion("android", {
+      siteUrl: "https://tomilo-lib.ru",
+      ...config,
+    }).reply_markup.inline_keyboard.flat(),
+};
