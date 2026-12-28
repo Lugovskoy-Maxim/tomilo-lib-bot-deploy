@@ -1413,9 +1413,15 @@ async function run() {
         ...mediaCandidates(title.coverImage)])];
       if (DEBUG && imageUrls.length > 0)
         console.log("Image URLs:", imageUrls[0].slice(0, 80) + "…");
-      // Preserve the publisher's cover for every Telegram release, including debuts and batches.
-      const photoPayload = await originalCover(imageUrls, fetchImageBuffer);
-      const telegramText = chapterCaption(titleName, formatRanges(groupIntoRanges(event.numbers), event.count), [
+      const original = await originalCover(imageUrls, fetchImageBuffer);
+      const numbers = formatRanges(groupIntoRanges(event.numbers), event.count);
+      let photoPayload = original;
+      try {
+        photoPayload = await require('./release-cover').releaseCover(original, numbers, event.count, parseInt(finalTitleInfo.ageLimit, 10) >= 18);
+      } catch (error) {
+        console.warn('[CHAPTER] Using original cover:', error.name);
+      }
+      const telegramText = chapterCaption(titleName, numbers, [
         parseInt(finalTitleInfo.ageLimit, 10) >= 18 && "🔞 18+",
         bundle.isHiddenChapter && "🔒 Включите скрытые главы в настройках профиля.",
         updateHighlight === "premium" && "⭐ Премиум-доступ. Условия открытия указаны на сайте.",
