@@ -40,3 +40,12 @@ test('unlinked profile has only link button and names are plain text', () => {
   assert.equal(profileKeyboard({ linked: false }, 'https://tomilo-lib.ru').inline_keyboard.length, 1);
   assert.match(profileText({ linked: true, username: '<reader>_*' }), /<reader>_\*/);
 });
+for (const input of ['/start', '👤 Профиль', '🔔 Уведомления']) {
+  test('migrates reply keyboard to inline settings: ' + input, async () => {
+    const f = fixture();
+    await f.onMessage(message(input));
+    const replies = f.calls.filter(c => c[0] === 'send').map(c => c[3].reply_markup);
+    assert.deepEqual(replies[0], { remove_keyboard: true });
+    assert.deepEqual(replies[1].inline_keyboard.map(([b]) => b.style), ['success', 'danger', 'primary']);
+  });
+}

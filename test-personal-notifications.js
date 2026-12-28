@@ -26,3 +26,12 @@ test('photo includes chapter caption and respects muted setting', async () => {
 test('personal delivery rejects group chat', async () => {
   assert.equal(await sendPersonalNotification({}, { chatId: -100123 }), false);
 });
+test('premium notification opens the chapter and retains access conditions', async () => {
+  await sendPersonalNotification({ sendMessage: async (_, text, opts) => {
+    assert.match(text, /Premium.*25 монет/);
+    const [[button]] = opts.reply_markup.inline_keyboard;
+    assert.equal(button.style, 'primary');
+    assert.equal(button.text, '📖 Начать читать');
+    assert.ok(button.url.endsWith('/titles/book/chapter/id42'));
+  } }, { chatId: 42, isPaid: true, unlockPrice: 25, titleSlug: 'book', chapterId: 'id42' });
+});
