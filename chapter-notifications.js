@@ -38,6 +38,51 @@ function isMissingMessage(error) {
   return /message to edit not found/i.test(error?.message || '');
 }
 
+// A forwarded post is a snapshot. Replace it only after the new channel revision
+// has reached the topic. A failed markup repair must never resend the post.
+async function forwardChapter({ state, storageKey, existing, source, target, today,
+  bot, opts, waitForMessageSlot, persist }) {
+  let saved = existing;
+  if (!saved || saved.forwardedFrom !== source.messageId || saved.fingerprint !== source.fingerprint) {
+    await waitForMessageSlot();
+    const result = await bot.forwardMessage(target.chatId, source.chatId, source.messageId, {
+      ...(target.threadId ? { message_thread_id: target.threadId } : {}),
+      disable_notification: opts.disable_notification === true,
+    });
+    if (!result?.message_id) throw new Error('No message_id returned for chapter forward');
+    const markup = opts.reply_markup;
+    const needsButtons = markup?.inline_keyboard?.some((row, i) => row.some((button, j) =>
+      result.reply_markup?.inline_keyboard?.[i]?.[j]?.url !== button.url));
+    saved = {
+      ...target, date: today, messageId: result.message_id, forwardedFrom: source.messageId,
+      fingerprint: source.fingerprint, chapters: source.chapters, hasPhoto: source.hasPhoto,
+      pendingButtons: !!needsButtons, previousId: existing?.messageId,
+    };
+    state.telegramTitleMessages[storageKey] = saved;
+    persist();
+    console.log('[CHAPTER] Forwarded', source.messageId, 'to topic', target.threadId,
+      'message', saved.messageId, 'buttons retained:', !needsButtons);
+  }
+  if (saved.pendingButtons) {
+    await waitForMessageSlot();
+    try {
+      await bot.editMessageReplyMarkup(opts.reply_markup, {
+        chat_id: target.chatId, message_id: saved.messageId,
+      });
+    } catch (error) {
+      if (!isNotModified(error)) throw error;
+    }
+    saved.pendingButtons = false;
+    persist();
+  }
+  if (saved.previousId && saved.previousId !== saved.messageId) {
+    try { await bot.deleteMessage(target.chatId, saved.previousId); }
+    catch (error) { console.warn('Old chapter forward cleanup failed:', error.message); }
+    delete saved.previousId;
+    persist();
+  }
+}
+
 async function syncChapterMessages({ state, key, today, destinations, chapters,
   photoPayload, text, opts, bot, sendPhotoOrMessage, waitForMessageSlot, persist }) {
   state.telegramTitleMessages ||= {};
@@ -50,6 +95,14 @@ async function syncChapterMessages({ state, key, today, destinations, chapters,
   for (const target of destinations) {
     const storageKey = destinationKey(key, target);
     const existing = dailyMessage(state, key, today, target);
+    const channel = destinations[0];
+    if (String(target.chatId) !== String(channel.chatId)) {
+      const source = dailyMessage(state, key, today, channel);
+      if (!source?.messageId || source.fingerprint !== fingerprint) throw new Error('Channel post missing');
+      await forwardChapter({ state, storageKey, existing, source, target, today,
+        bot, opts, waitForMessageSlot, persist });
+      continue;
+    }
     if (existing?.fingerprint === fingerprint) continue;
     const { message_thread_id, ...commonOpts } = opts;
     const sendOpts = { ...commonOpts,

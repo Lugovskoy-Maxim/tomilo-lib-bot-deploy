@@ -16,6 +16,11 @@ function fixture() {
     waitForMessageSlot: async () => {}, persist: () => {},
     sendPhotoOrMessage: async (payload) => { calls.push(['send', payload]); return { message_id: ++id, photo: payload.photoPayload ? [{}] : undefined }; },
     bot: {
+      forwardMessage: async (...params) => {
+        calls.push(['forward', ...params]);
+        return { message_id: ++id, reply_markup: args.opts.reply_markup };
+      },
+      editMessageReplyMarkup: async (...params) => calls.push(['markup', ...params]),
       editMessageMedia: async (media, opts) => { calls.push(['media', media, opts]); return { message_id: opts.message_id }; },
       editMessageCaption: async (text, opts) => { calls.push(['caption', text, opts]); return { message_id: opts.message_id }; },
       editMessageText: async (text, opts) => { calls.push(['text', text, opts]); return { message_id: opts.message_id }; },
@@ -25,23 +30,34 @@ function fixture() {
   return { args, calls, state };
 }
 
-test('same message, cover and buttons go to both chats; thread only in second', async () => {
+test('publishes in channel first and forwards its message ID to topic 44', async () => {
   const { args, calls } = fixture();
   await syncChapterMessages(args);
-  assert.equal(calls.length, 2);
-  const [a, b] = calls.map((call) => call[1]);
-  assert.equal(a.chatId, '-1'); assert.equal(b.chatId, '-2');
-  assert.equal(a.text, b.text); assert.deepEqual(a.photoPayload, b.photoPayload);
-  assert.deepEqual(a.opts.reply_markup, b.opts.reply_markup);
-  assert.equal(a.opts.message_thread_id, undefined); assert.equal(b.opts.message_thread_id, 44);
+  assert.equal(calls[0][1].chatId, '-1');
+  assert.equal(calls[0][1].opts.message_thread_id, undefined);
+  assert.deepEqual(calls.slice(1), [['forward', '-2', '-1', 11, {message_thread_id:44, disable_notification:false}]]);
 });
 
-test('later chapters update captions of generated-cover posts in both chats', async () => {
+test('missing buttons are repaired without duplicating a forward on retry', async () => {
+  const { args, calls } = fixture();
+  args.bot.forwardMessage = async () => { calls.push(['forward']); return { message_id: 12 }; };
+  const repair = args.bot.editMessageReplyMarkup;
+  args.bot.editMessageReplyMarkup = async () => { throw Error('429'); };
+  await assert.rejects(syncChapterMessages(args), /429/);
+  args.bot.editMessageReplyMarkup = repair;
+  await syncChapterMessages(args);
+  await syncChapterMessages(args);
+  assert.deepEqual(calls.map(c => c[0]), ['send','forward','markup']);
+  assert.deepEqual(calls[2].slice(1), [args.opts.reply_markup, {chat_id:'-2', message_id:12}]);
+});
+
+test('later chapters update the channel and replace its daily forward', async () => {
   const { args, calls, state } = fixture();
   await syncChapterMessages(args); calls.length = 0;
   await syncChapterMessages({ ...args, photoPayload: Buffer.from('new card'), text: 'Chapters 1–2', chapters: [{ chapterNumber: 1 }, { chapterNumber: 2 }] });
-  assert.deepEqual(calls.map((call) => call[0]), ['media', 'media']);
-  assert.deepEqual(calls.map((call) => call[2].message_id), [11, 12]);
+  assert.deepEqual(calls.map(c => c[0]), ['media','forward','delete']);
+  assert.equal(calls[1][3], 11);
+  assert.deepEqual(calls[2], ['delete','-2',12]);
   assert.equal(dailyChapterMessages(state, 'title', args.today, destinations).length, 2);
 });
 
@@ -50,26 +66,23 @@ test('partial delivery survives restart and only retries the failed chat', async
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'title-delivery-'));
   try {
     const file = path.join(dir, 'state.json');
-    const send = args.sendPhotoOrMessage;
     args.persist = () => saveState(file, state);
-    await assert.rejects(syncChapterMessages({ ...args, sendPhotoOrMessage: async (payload) => {
-      if (payload.chatId === '-2') throw new Error('timeout');
-      return send(payload);
-    } }), /timeout/);
+    const bot = { ...args.bot, forwardMessage: async () => { throw new Error('timeout'); } };
+    await assert.rejects(syncChapterMessages({ ...args, bot }), /timeout/);
     assert.equal(calls.length, 1);
     const restored = loadState(file);
     calls.length = 0;
     await syncChapterMessages({ ...args, state: restored, persist: () => {} });
-    assert.equal(calls.length, 1); assert.equal(calls[0][1].chatId, '-2');
+    assert.equal(calls.length, 1); assert.deepEqual(calls[0].slice(0,4), ['forward','-2','-1',11]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('old topic state is edited and primary chat receives a copy', async () => {
+test('legacy topic post is replaced only after successful forwarding', async () => {
   const { args, calls, state } = fixture();
   state.titleMessages.title = { chatId: '-2', messageId: 9, date: args.today, hasPhoto: true, chapters: [{ chapterNumber: 1 }] };
   await syncChapterMessages(args);
-  assert.deepEqual(calls.map((call) => call[0]), ['send', 'media']);
-  assert.equal(calls[1][2].message_id, 9);
+  assert.deepEqual(calls.map((call) => call[0]), ['send', 'forward', 'delete']);
+  assert.deepEqual(calls[2], ['delete','-2',9]);
 });
 
 test('transient caption edit errors do not create duplicate posts', async () => {
@@ -86,7 +99,7 @@ test('not modified is successful; identical retries do nothing; next day posts a
   await syncChapterMessages(args); assert.equal(calls.length, 0);
   args.bot.editMessageCaption = async () => { throw new Error('Bad Request: message is not modified'); };
   await syncChapterMessages({ ...args, text: 'Chapter 2' });
-  assert.equal(calls.length, 0);
+  assert.deepEqual(calls.map(c=>c[0]), ['forward','delete']); calls.length = 0;
   await syncChapterMessages({ ...args, today: '2026-09-08' });
   assert.equal(calls.length, 2);
 });
@@ -95,9 +108,9 @@ test('long captions use text in both chats and repeated updates stay text', asyn
   const { args, calls } = fixture();
   args.text = 'a'.repeat(1100);
   await syncChapterMessages(args);
-  assert.ok(calls.every((call) => call[1].photoPayload === null)); calls.length = 0;
+  assert.equal(calls[0][1].photoPayload, null); calls.length = 0;
   await syncChapterMessages({ ...args, text: 'b'.repeat(1100) });
-  assert.deepEqual(calls.map((call) => call[0]), ['text', 'text']);
+  assert.deepEqual(calls.map((call) => call[0]), ['text', 'forward', 'delete']);
 });
 
 test('deduplicates identical destinations but keeps separate topics', () => {
