@@ -16,6 +16,7 @@ function profileText(info) {
 }
 function profileKeyboard(info, siteUrl) {
   const rows = [];
+  if (siteUrl.startsWith('https://')) rows.push([{ text: '📚 Моя библиотека', style: 'primary', web_app: { url: siteUrl + '/telegram' } }]);
   if (info.linked) {
     rows.push([{ style: info.notificationsEnabled === false ? 'success' : 'danger', text: info.notificationsEnabled !== false ? '🔕 Выключить уведомления' : '🔔 Включить уведомления', callback_data: `profile:enabled:${info.notificationsEnabled !== false ? 0 : 1}` }]);
     rows.push([{ style: info.soundEnabled === false ? 'success' : 'danger', text: info.soundEnabled !== false ? '🔇 Выключить звук' : '🔊 Включить звук', callback_data: `profile:sound:${info.soundEnabled !== false ? 0 : 1}` }]);
