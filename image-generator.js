@@ -81,6 +81,12 @@ class ImageGenerator {
    * @returns {Promise<Buffer>} Буфер изображения
    */
   async generateTitleCover(titleInfo) {
+    if (titleInfo.event && titleInfo.coverImage) {
+      const cover = await this.loadSourceImage(titleInfo.coverImage);
+      return require('./chapter-poster').chapterPoster(titleInfo, cover, {
+        bold:displayFace, normal:titleFace, draw:drawPosterType, theme:this.options.cardTheme,
+      });
+    }
     const { width, height, fontFamily } = this.options;
     const canvas = createCanvas(width, height);
     const ctx = canvas.getContext('2d');
@@ -369,9 +375,9 @@ class ImageGenerator {
    */
   async drawSiteFooter(ctx, width, height) {
     const { siteName, siteUrl, logoPath, primaryColor, secondaryColor, fontFamily } = this.options;
-    
+
     const footerY = height * 0.85;
-    
+
     // Линия разделителя
     ctx.strokeStyle = primaryColor;
     ctx.lineWidth = 2;

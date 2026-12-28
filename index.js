@@ -6,11 +6,13 @@ const dns = require("dns");
 const config = require("./config");
 const { loadState, saveState } = require("./state");
 const { chapterDestinations, dailyChapterMessages, syncChapterMessages } = require("./chapter-notifications");
+const { chapterEvent } = require('./chapter-event');
 const { fetchChapterUpdates } = require("./chapter-updates");
 const { createMonitor } = require('./server-monitor');
 const { setupProfileBot, COMMANDS } = require("./profile-bot");
 const { apiFetch, runPersonalNotifications } = require("./personal-notifications");
 const { runReportNotifications } = require("./report-notifications");
+const { runSupportNotifications } = require('./support-notifications');
 const { isMaxEnabled, sendOrEditMaxMessage } = require("./max");
 const { waitForMessageSlot } = require("./message-rate-limiter");
 const androidReleasePromo = require("./android-release-promo");
@@ -18,7 +20,9 @@ const ImageGenerator = require("./image-generator");
 const { downloadCover } = require("./cover-source");
 const MonthlyLeadersCard = require('./monthly-leaders-card');
 const CommunityCard = require('./community-card');
-const { runChronicle } = require('./community-chronicle');
+const { runFeedStats } = require('./feed-stats');
+const { runCup } = require('./cup-digest');
+const { runChronicle, resultLabel, METRICS } = require('./community-chronicle');
 const { generateAnimeUpdateCard } = require('./anime-update-card');
 
 const bot = config.telegramEnabled
@@ -34,24 +38,53 @@ const postImageGenerator = new ImageGenerator({
   siteUrl: config.siteUrl,
 });
 const monthlyLeadersCard = new MonthlyLeadersCard();
+const { absoluteMediaUrl, mediaCandidates } = require('./card-media');
 const communityCard = new CommunityCard();
 
+const { communitySender } = require('./community-sender');
+const sendCommunity = communitySender(bot, config, sendCommunityPhoto);
+
+async function sendCommunityPhoto(channel, payload) {
+  const result = await sendPhotoOrMessage(payload);
+  if (result?.message_id) {
+    console.log('[Community]', channel, result.chat?.username, result.message_id, 'topic', result.message_thread_id || '-',
+      result.photo?.length ? 'photo' : 'text', result.reply_markup?.inline_keyboard?.length || 0, 'buttons');
+  }
+  return result;
+}
+
 async function runDailyChronicle(state) {
-  return runChronicle({
+  const args = {
     state, config, save: () => saveState(config.statePath, state),
     render: story => communityCard.generate(story),
-    deliver: async (channel, { image, text, buttons }) => {
+    deliver: async (channel, { image, text, buttons, silent }) => {
       if (channel === 'max') {
         const post = state.communityChronicle.post;
         return sendOrEditMaxMessage({ text, buttons, image, imageToken: post.maxImageToken,
           onImageUploaded: token => { post.maxImageToken = token; saveState(config.statePath, state); } });
       }
-      return sendPhotoOrMessage({ photoPayload: image, text,
-        opts: { parse_mode: 'HTML', ...dailyPromoButtons(buttons) },
+      if (silent) {
+        const feed = await bot.getChat(config.telegramChatId);
+        if (channel !== 'telegram' || feed.type !== 'channel' || feed.username?.toLowerCase() !== 'tomilolib') {
+          throw new Error('Expected the Tomilo chapter channel');
+        }
+      }
+      return sendCommunity(channel, { photoPayload: image, text,
+        opts: { parse_mode: 'HTML', disable_notification: silent === true, ...dailyPromoButtons(buttons) },
         fileOpts: { filename: 'community.png', contentType: 'image/png' },
       });
     },
+  };
+  const daily = await runChronicle(args).catch(error => {
+    console.error('Chronicle failed:', error.message);
+    return false;
   });
+  const cup = await runCup(args).catch(error => {
+    console.error('Cup failed:', error.message);
+    return false;
+  });
+  await runFeedStats(args).catch(error => console.error('Feed stats failed:', error.message));
+  return daily || cup;
 }
 
 const DEBUG = process.env.DEBUG === "1" || process.env.DEBUG === "true";
@@ -365,12 +398,6 @@ function monthLeadersLabel(now = new Date(), period = config.leadersPeriod) {
   return `${month} ${year} · лидеры`.toUpperCase();
 }
 
-function absoluteMediaUrl(value) {
-  if (!value || typeof value !== 'string') return null;
-  if (/^https?:\/\//i.test(value)) return value;
-  return `${config.imageBaseUrl.replace(/\/$/, '')}/${value.replace(/^\//, '')}`;
-}
-
 function compactValue(value, suffix) {
   return `${Number(value || 0).toLocaleString('ru-RU')} ${suffix}`;
 }
@@ -397,7 +424,7 @@ async function fetchMonthlyLeaders() {
     if (!response.ok) throw new Error(`Monthly leaderboard ${item.category}: HTTP ${response.status}`);
     const payload = await response.json();
     const user = payload?.data?.users?.[0];
-    if (!user?.username) return null;
+    if (!user?.username || user.showStats === false || user.isProfilePublic === false || user.isBanned) return null;
     return {
       ...item,
       ...user,
@@ -408,7 +435,7 @@ async function fetchMonthlyLeaders() {
       },
       valueLabel: item.category === 'level'
         ? `ур. ${Number(user.level || 1)} · ${compactValue(user.experience, 'XP')}`
-        : compactValue(user[item.key], item.suffix),
+        : METRICS[item.category] ? resultLabel(user[item.key], item.category) : compactValue(user[item.key], item.suffix),
     };
   }));
   return results.filter(Boolean);
@@ -430,29 +457,32 @@ async function runMonthlyLeadersPost(state) {
   const text = [
     `<b>🏆 ${escapeHtml(monthLeadersLabel(new Date(), config.leadersPeriod))} TOMILO LIB</b>`,
     '',
-    `Рейтинг сообщества за период: ${escapeHtml(config.leadersPeriod)}. Спасибо, что читаете вместе с нами.`,
+    ...leaders.map(l => escapeHtml(l.metric) + ' · <b>' + escapeHtml(String(l.username).slice(0, 30)) + '</b> — ' + escapeHtml(l.valueLabel)),
   ].join('\n');
-  const result = await sendPhotoOrMessage({
-    photoPayload: image,
-    text,
-    opts: {
-      parse_mode: 'HTML',
-      ...dailyPromoButtons([{ text: 'Открыть лидерборд ↗', url: `${config.siteUrl}/leaderboard` }]),
-    },
+  const buttons = [{ text: 'Открыть рейтинг', url: config.siteUrl + '/leaders?category=chaptersRead' }];
+  const payload = {
+    photoPayload: image, text,
+    opts: { parse_mode: 'HTML', ...dailyPromoButtons(buttons) },
     fileOpts: { filename: 'monthly-leaders.png', contentType: 'image/png' },
-  });
-  if (config.telegramEnabled && result?.message_id) {
-    try {
-      await bot.pinChatMessage(config.telegramChatId, result.message_id, {
-        disable_notification: true,
-      });
-    } catch (error) {
-      console.warn('Could not pin monthly leaders post:', error.message);
+  };
+  const root = state.communityChronicle ||= {};
+  const sent = root.leadersSent ||= {};
+  if (config.telegramEnabled) {
+    for (const key of ['telegram','chat']) {
+      if (sent[key]) continue;
+      try {
+        const result = await sendCommunity(key, payload);
+        if (!result?.message_id) throw new Error('Missing receipt');
+        sent[key] = result.message_id;
+        saveState(config.statePath, state);
+        if (key === 'telegram') await bot.pinChatMessage(config.telegramChatId, result.message_id,
+          { disable_notification: true }).catch(e => console.warn('Leaders pin:', e.message));
+      } catch (e) { console.error('Leaders ' + key, e.message); }
     }
+    if (!sent.telegram || !sent.chat) return false;
   }
-  await sendMaxBroadcast(text, undefined, [
-    { text: 'Открыть лидерборд ↗', url: `${config.siteUrl}/leaderboard` },
-  ]);
+  await sendMaxBroadcast(text, undefined, buttons);
+  delete root.leadersSent;
   state.monthlyLeadersLastSentAt = Date.now();
   saveState(config.statePath, state);
   console.log(`Posted monthly leaders: ${leaders.length} categories`);
@@ -664,8 +694,16 @@ function formatChapterMessage(chapters, titleName, titleInfo = {}, opts = {}) {
         ? "<i>Премиум: по подписке или бесплатно позже по расписанию на сайте.</i>"
         : "";
 
+  const special = {
+    finale: '🏁 Финал истории',
+    popular: '💎 Популярное в Tomilo',
+    return: '🌙 Возвращение после перерыва',
+    batch: '🔥 Новые главы',
+    milestone: milestoneLine ? '' : '👑 Юбилейная глава',
+  }[opts.event?.kind];
   const lines = [
     titleLine,
+    ...(special && !uh && !opts.isHiddenChapter ? ['<b>' + special + '</b>'] : []),
     ...(isNewTitleOnSite || uh || opts.isHiddenChapter ? [header] : []),
     chapterLine,
     ...(accessHint ? [accessHint] : []),
@@ -951,7 +989,7 @@ function coverCachePath(titleSlug, titleName, chapterNumber, ageLimit) {
     .toLowerCase()
     .replace(/[^a-z0-9а-яё_-]+/gi, "-")
     .replace(/^-+|-+$/g, "") || "title";
-  return path.join(config.coverCacheDir, `v9-${config.cardTheme}-${parseInt(ageLimit, 10) >= 18 ? 'nsfw' : 'lib'}-${safeTitle}-${Number(chapterNumber) || "latest"}.jpg`);
+  return path.join(config.coverCacheDir, `v10-${config.cardTheme}-${parseInt(ageLimit, 10) >= 18 ? 'nsfw' : 'lib'}-${safeTitle}-${Number(chapterNumber) || "latest"}.jpg`);
 }
 
 function readCachedCover(titleSlug, titleName, chapterNumber, ageLimit) {
@@ -1023,15 +1061,10 @@ function formatAnimeUpdateMessage(row) {
   const number = escapeHtml(String(row.episodeNumber));
   const episodeName = String(row.episodeName || '').trim();
   const source = String(row.sourceLabel || '').trim();
-  const lines = [
-    '<b>【 НОВАЯ СЕРИЯ 】</b>',
-    '',
-    `<b>${title}</b>`,
-    `<b>▶ Серия ${number}</b>`,
-  ];
-  if (episodeName) lines.push(`<i>${escapeHtml(episodeName)}</i>`);
-  if (source) lines.push('', `Источник: ${escapeHtml(source)}`);
-  lines.push('', '<i>Открыть тайтл и смотреть в TOMILO ANI ↓</i>');
+  const lines = [`<b>${title}</b> · серия ${number}`];
+  const generic = /^(?:episode|серия|эпизод)\s*#?([\d.]+)$/i.exec(episodeName);
+  if (episodeName && generic?.[1] !== String(row.episodeNumber)) lines.push(`<i>${escapeHtml(episodeName)}</i>`);
+  if (source) lines.push('', escapeHtml(source));
   return lines.join('\n');
 }
 
@@ -1080,7 +1113,15 @@ async function runAnimeNotifications(state) {
           url: `${config.animeSiteUrl}/${encodeURIComponent(slug)}/watch/${encodeURIComponent(String(row.episodeNumber))}`,
         }]] },
       };
-      const poster = row.poster ? await fetchImageBufferFromUrls(getImageUrls({ coverImage: row.poster })) : null;
+      let poster = null;
+      for (const url of new Set([...mediaCandidates(row.poster), ...getImageUrls({ coverImage: row.poster })])) {
+        const bytes = await downloadCover(url, 7000, { original: false }).catch(() => null);
+        if (!bytes) continue;
+        try {
+          poster = await require('sharp')(bytes).rotate().resize(840, 1204, { fit: 'cover' }).png().toBuffer();
+          break;
+        } catch { /* Try the next source if a proxy returned HTML or corrupt art. */ }
+      }
       let photoPayload = poster;
       let generatedCard = false;
       try {
@@ -1152,12 +1193,13 @@ async function prewarmQuietHoursCovers() {
     const fullTitle = row.slug ? await fetchTitleBySlug(row.slug) : null;
     const title = fullTitle || { name: titleName, coverImage: row.cover };
     if (readCachedCover(row.slug, titleName, chapterNumber, title.ageLimit)) continue;
-    const source = await fetchImageBufferFromUrls(getImageUrls(title));
+    const source = await fetchImageBufferFromUrls([...new Set([...mediaCandidates(title.coverImage), ...getImageUrls(title)])]);
     try {
       const card = await postImageGenerator.generateTitleCover({
         ...title,
         name: titleName,
         coverImage: source,
+        event: chapterEvent({},[chapterNumber],{milestones:[]}),
         chapterNumber,
       });
       // В кэш сохраняем только карточку с настоящей обложкой. Если CDN был
@@ -1417,9 +1459,11 @@ async function run() {
       }
       // При редактировании за сегодня подтягиваем свежие данные тайтла (totalChapters и т.д.)
       let finalTitleInfo = titleInfo;
+      let eventTitle = t;
       if (isEdit && titleSlug) {
         const updatedTitle = await fetchTitleBySlug(titleSlug);
         if (updatedTitle) {
+          eventTitle = updatedTitle;
           finalTitleInfo = {
             ageLimit: updatedTitle?.ageLimit ?? titleInfo.ageLimit,
             releaseYear: updatedTitle?.releaseYear ?? titleInfo.releaseYear,
@@ -1438,22 +1482,31 @@ async function run() {
           };
         }
       }
+      const event = chapterEvent(eventTitle,chaptersToShow,{
+        newTitle:isNewTitleOnSite,
+        hidden:bundle.isHiddenChapter === true,
+        highlight:updateHighlight,
+        milestones:config.milestoneChapters,
+      });
       const text = formatChapterMessage(
         chaptersToShow,
         titleName,
         finalTitleInfo,
         {
-          milestoneNumbers,
+          milestoneNumbers, event,
           isNewTitleOnSite,
           updateHighlight,
           isHiddenChapter: bundle.isHiddenChapter === true,
         },
       );
-      const imageUrls = getImageUrls(titleForCover);
+      const imageUrls = [...new Set([...mediaCandidates(titleForCover.coverImage),...getImageUrls(titleForCover),
+        ...mediaCandidates(title.coverImage)])];
       if (DEBUG && imageUrls.length > 0)
         console.log("Image URLs:", imageUrls[0].slice(0, 80) + "…");
       const latestChapterNumber = chaptersToShow[chaptersToShow.length - 1]?.chapterNumber;
-      const cachedPhoto = config.useEnhancedCovers && chaptersToShow.length === 1
+      // Nightly cache contains only normal chapter artwork. Never reuse it for event cards.
+      const cacheable = event.kind === 'single' && !event.free;
+      const cachedPhoto = config.useEnhancedCovers && cacheable
         ? readCachedCover(titleSlug, titleName, latestChapterNumber, finalTitleInfo.ageLimit)
         : null;
       let photoPayload = cachedPhoto;
@@ -1483,14 +1536,14 @@ async function run() {
       if (config.useEnhancedCovers && !cachedPhoto) {
         try {
           photoPayload = await postImageGenerator.generateTitleCover({
-            ...finalTitleInfo,
+            ...finalTitleInfo, event, views:eventTitle.views, averageRating:eventTitle.averageRating,
             name: titleName,
             coverImage: photoPayload,
             chapterNumber: latestChapterNumber,
             chapterLabel: formatChaptersLine(chaptersToShow, { forceRange: isNewTitleOnSite })
               .match(/<b>([^<]+)<\/b>/)?.[1],
           });
-          if (sourceCover && chaptersToShow.length === 1) {
+          if (sourceCover && cacheable) {
             saveCachedCover(titleSlug, titleName, latestChapterNumber, photoPayload, finalTitleInfo.ageLimit);
           }
         } catch (coverError) {
@@ -1717,6 +1770,15 @@ async function reportsLoop() {
   setTimeout(reportsLoop, config.reportsPollIntervalMs);
 }
 
+async function supportNotificationsLoop() {
+  try {
+    await runSupportNotifications(bot);
+  } catch (error) {
+    console.error('[SUPPORT] Notification delivery failed:', error.message);
+  }
+  setTimeout(supportNotificationsLoop, config.reportsPollIntervalMs);
+}
+
 async function checkChat() {
   if (!config.telegramEnabled) return true;
   try {
@@ -1767,13 +1829,16 @@ async function main() {
   if (!(await checkChat())) process.exit(1);
   serverMonitor?.start();
   if (config.telegramEnabled) {
-    setupProfileBot(bot, { apiFetch, config, waitForMessageSlot });
+    const forward = require('./assistant-stream').assistantStream(config.telegramBotToken);
+    setupProfileBot(bot, { apiFetch, config, waitForMessageSlot, forward });
+    bot.on('message', msg => { if (msg.chat?.type !== 'private') forward(msg); });
     bot.on('polling_error', error => console.error('[PROFILE] Polling error:', error.code || 'unknown'));
     await bot.setMyCommands(COMMANDS, { scope: { type: 'all_private_chats' } });
     bot.startPolling().catch(error => {
       console.error('[PROFILE] Polling failed:', error.code || 'unknown');
     });
     personalLoop();
+    if (config.botApiSecret && config.monitorChatId) supportNotificationsLoop();
   }
   if (config.telegramEnabled && config.notifyReports && config.telegramReportsChatId) {
     console.log(

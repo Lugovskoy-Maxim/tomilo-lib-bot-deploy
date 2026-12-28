@@ -22,17 +22,25 @@ function resultLabel(value, category) {
 }
 
 function storyCopy(story) {
+  if (story.kind === 'cup') return { subtitle: story.subtitle };
   const category = story.category?.split(':')[0];
   const categoryNames = { chaptersRead: 'чтения', comments: 'комментариев', ratings: 'оценок' };
-  if (story.kind === 'rise') return { subtitle: `Недельный рейтинг ${categoryNames[category] || 'сообщества'}`, footer: 'Следующая вершина уже ближе' };
-  if (story.kind === 'reader') return { subtitle: 'Со вчерашней сводки', footer: 'Какая история увлекла вас сегодня?' };
+  if (story.kind === 'rise') return { subtitle: `Недельный рейтинг ${categoryNames[category] || 'сообщества'}`, footer: '' };
+  if (story.kind === 'reader') return { subtitle: 'С прошлой сводки', footer: 'Какая история увлекла вас сегодня?' };
   if (story.kind === 'vote') return { subtitle: 'Выбираем новое для магазина', footer: 'Ваш голос помогает выбрать' };
   if (story.kind === 'quote') return { subtitle: 'Из обсуждений этой недели', footer: 'Присоединяйтесь к разговору' };
-  if (story.kind === 'podium') return { subtitle: `За 7 дней · ${story.metric.toLowerCase()}`, footer: 'Кто окажется здесь на следующей неделе?' };
+  if (story.kind === 'podium') {
+    const key = METRICS[category].key;
+    const gap = story.users[0][key] - story.users[1][key];
+    return {
+      subtitle: 'Больше всего ' + {chaptersRead:'глав',comments:'комментариев',ratings:'оценок'}[category] + ' за 7 дней',
+      footer: gap === 0 ? 'У двух лидеров одинаковый результат.' : 'Разница между первым и вторым местом — ' + resultLabel(gap,category) + '.',
+    };
+  }
   if (story.kind === 'milestone') return { subtitle: category === 'streak' ? 'Каждый день вместе с TOMILO' : 'Новая отметка в истории чтения', footer: 'Поздравляем с новым рубежом!' };
-  if (story.kind === 'summary') return { subtitle: 'Итоги недельных топов', footer: 'Какой тайтл стал вашим открытием недели?' };
-  return { subtitle: story.category?.endsWith(':week') ? 'Результат за последние 7 дней' : 'Личный результат',
-    footer: category === 'streak' ? 'День за днём, история за историей' : 'Знакомьтесь с участниками сообщества' };
+  if (story.kind === 'summary') return { subtitle: 'Итоги недельных топов · до 100 участников в каждом', footer: 'Какой тайтл стал вашим открытием недели?' };
+  return { subtitle: story.category?.endsWith(':week') ? 'За последние 7 дней' : 'Личный результат',
+    footer: category === 'ratings' ? 'Какому тайтлу вы бы поставили 10 из 10?' : '' };
 }
 
 function moscowClock(now) {
@@ -45,7 +53,7 @@ function moscowClock(now) {
 }
 
 async function fetchJson(apiUrl, route, fetcher = fetch) {
-  const response = await fetcher(`${apiUrl.replace(/\/$/, '')}/${route}`, { signal: AbortSignal.timeout(15_000) });
+  const response = await fetcher(`${apiUrl.replace(/\/$/, '')}/${route}`, { signal: AbortSignal.timeout(route === 'users/house-cup' ? 60000 : 15000) });
   if (!response.ok) throw new Error(`${route.split('?')[0]}: HTTP ${response.status}`);
   const payload = await response.json();
   if (payload.success === false || payload.data == null) throw new Error(`${route.split('?')[0]}: unsuccessful API response`);
@@ -178,29 +186,38 @@ function selectStory(data, history, featured, now) {
   for (const c of [...categories.slice(rotation), ...categories.slice(0, rotation), 'streak', 'likesReceived']) {
     const key = `${c}:${['streak', 'likesReceived'].includes(c) ? 'all' : 'week'}`;
     const u = eligible(key).find(row => row[METRICS[c].key] > 0);
-    if (u) return makePerson('spotlight', { chaptersRead: 'Герой чтения', comments: 'Голос сообщества', ratings: 'Вкус сообщества', streak: 'Без пропусков', likesReceived: 'Заметный участник' }[c], u, key);
+    if (u) return makePerson('spotlight', { chaptersRead: 'Герой чтения', comments: 'Голос сообщества', ratings: 'Кто оценивает тайтлы', streak: 'Без пропусков', likesReceived: 'Заметный участник' }[c], u, key);
   }
   return null;
 }
 
-function storyCaption(story) {
+function storyCaption(story, boards = {}) {
   const copy = storyCopy(story);
-  const lines = [`<b>${esc(story.title)} · TOMILO LIB</b>`, '', esc(copy.subtitle)];
+  const icon = {podium:'🏆', summary:'📊', vote:'🗳️', rise:'📈', reader:'📚', milestone:'🎉',
+    quote:'💬', voice:'💬'}[story.kind] || {streak:'🔥', likesReceived:'❤️', ratings:'⭐', comments:'💬'}[story.category?.split(':')[0]] || '📚';
+  const lines = [`<b>${icon} ${esc(story.title)}</b>`, '', esc(copy.subtitle)];
   if (story.kind === 'vote') {
     lines.push('', 'Что хотите увидеть в магазине?', '', ...story.items.map(s =>
       `${esc(String(s.name).slice(0, 40))}: ${num(s.votesCount)} ${plural(s.votesCount, ['голос', 'голоса', 'голосов'])}`),
-      '', 'Посмотрите предложения и проголосуйте по кнопке ниже.');
+      '', 'Выберите фаворита в магазине.');
   } else if (story.kind === 'summary') {
     lines.push('', ...story.stats.map(s => `${esc(s.label)}: <b>${num(s.value)}</b>`), '', esc(copy.footer));
   } else if (story.kind === 'podium') {
-    lines.push('', ...story.users.map(u => `№${u.rank} <b>${esc(String(u.username).slice(0, 30))}</b>: ${resultLabel(u[METRICS[story.category.split(':')[0]].key], story.category)}`), '', esc(copy.footer));
+    lines.push('', ...story.users.map(u => `${['🥇','🥈','🥉'][u.rank-1]} <b>${esc(String(u.username).slice(0, 30))}</b> — ${resultLabel(u[METRICS[story.category.split(':')[0]].key], story.category)}`), '', esc(copy.footer));
   } else {
     lines.push('', `<b>${esc(String(story.users[0].username).slice(0, 30))}</b>`);
     if (story.kind === 'rise') lines.push(`С ${story.fromRank}-го на ${story.toRank}-е место. +${num(story.value)} ${plural(story.value, ['позиция', 'позиции', 'позиций'])} за неделю!`);
     else if (story.quote) lines.push('', `«${esc(story.quote.slice(0, 100))}${story.quote.length > 100 ? '…' : ''}»`);
     else lines.push(resultLabel(story.value, story.category));
-    if (story.kind === 'spotlight' || story.kind === 'voice') lines.push(`Место в категории: №${story.users[0].rank}`);
-    lines.push('', esc(copy.footer));
+    if (story.kind === 'spotlight' || story.kind === 'voice') lines.push(`В рейтинге · №${story.users[0].rank}`);
+    const weekly = ['chaptersRead:week', 'ratings:week', 'comments:week'].flatMap(key => {
+      if (key === story.category && ['voice','spotlight'].includes(story.kind)) return [];
+      const row = boards[key]?.find(u => userId(u) === userId(story.users[0]));
+      const value = row?.[METRICS[key.split(':')[0]].key];
+      return value > 0 ? [resultLabel(value, key) + ' · №' + row.rank] : [];
+    });
+    if (weekly.length) lines.push('', '<b>В недельных рейтингах</b>', ...weekly);
+    if (copy.footer) lines.push('', esc(copy.footer));
   }
   return lines.join('\n');
 }
@@ -236,7 +253,7 @@ async function runChronicle({ state, config, now = new Date(), save, fetcher = f
     logger.warn('Chronicle waits: selected users unavailable in public leaderboard');
     return false;
   }
-  const channels = [config.telegramEnabled && 'telegram', config.maxEnabled && 'max'].filter(Boolean);
+  const channels = [config.telegramEnabled && 'telegram', config.telegramEnabled && config.telegramCommunityChatId && 'chat', config.maxEnabled && 'max'].filter(Boolean);
   if (!channels.length) return false;
   if (post.story.kind === 'vote') {
     const pending = new Set(data.suggestions.map(s => s.id));
@@ -248,17 +265,17 @@ async function runChronicle({ state, config, now = new Date(), save, fetcher = f
   }
   const image = await render(post.story);
   save(); // Renderer may remove suggestions whose artwork could not be loaded.
-  const text = storyCaption(post.story);
+  const text = storyCaption(post.story, data.boards);
   const buttons = post.story.kind === 'vote'
     ? [{ text: 'Проголосовать в магазине', url: `${config.siteUrl}/tomilo-shop?tab=suggestions` }]
-    : [{ text: 'Открыть рейтинг', url: `${config.siteUrl}/leaderboard` },
+    : [{ text: 'Открыть рейтинг', url: `${config.siteUrl}/leaders?category=${post.story.category?.split(':')[0] || 'chaptersRead'}` },
       ...(post.story.users.length === 1 ? [{ text: 'Профиль участника', url: `${config.siteUrl}/user/${encodeURIComponent(post.story.users[0].username)}` }] : [])];
   for (const channel of channels) {
     if (post.deliveries[channel]) continue;
     try {
       const receipt = await deliver(channel, { image, text, buttons, story: post.story });
       if (!receipt) throw new Error('Delivery did not return a message receipt');
-      post.deliveries[channel] = receipt;
+      post.deliveries[channel] = receipt.message_id || receipt;
       for (const u of post.story.users) chronicle.featured[userId(u)] = clock.date;
       save();
     } catch (e) { logger.error(`Chronicle ${channel}:`, e.message); }
@@ -268,4 +285,4 @@ async function runChronicle({ state, config, now = new Date(), save, fetcher = f
   return post.complete;
 }
 
-module.exports = { METRICS, moscowClock, fetchChronicleData, selectStory, storyCaption, storyCopy, resultLabel, plural, runChronicle };
+module.exports = { fetchJson, METRICS, moscowClock, fetchChronicleData, selectStory, storyCaption, storyCopy, resultLabel, plural, runChronicle };

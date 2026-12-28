@@ -23,7 +23,7 @@ function profileKeyboard(info, siteUrl) {
   rows.push([{ text: info.linked ? 'Профиль на сайте' : 'Привязать профиль', url: `${siteUrl}/profile?tab=settings&section=telegram` }]);
   return { inline_keyboard: rows };
 }
-function setupProfileBot(bot, { apiFetch, config, waitForMessageSlot = async () => {} }) {
+function setupProfileBot(bot, { forward, apiFetch, config, waitForMessageSlot = async () => {} }) {
   const unwrap = json => json.data ?? json;
   const send = async (chatId, text, options = {}) => {
     await waitForMessageSlot();
@@ -41,6 +41,9 @@ function setupProfileBot(bot, { apiFetch, config, waitForMessageSlot = async () 
   async function onMessage(msg) {
     if (!privateChat(msg, msg.from) || typeof msg.text !== 'string') return;
     try {
+      if (msg.text === '👤 Профиль' || msg.text === '🔔 Уведомления') {
+        return show(msg.chat.id, await get(msg.from.id));
+      }
       const command = msg.text.trim().match(/^\/(start|link|profile|notifications|status|help)(?:@\w+)?(?:\s+(.*))?$/i);
       const name = command?.[1].toLowerCase();
       const argument = command?.[2]?.trim() || '';
@@ -58,6 +61,7 @@ function setupProfileBot(bot, { apiFetch, config, waitForMessageSlot = async () 
       } else if (name === 'start' || name === 'help') {
         await send(msg.chat.id, 'Tomilo Lib\n\nЧтобы привязать аккаунт, отправьте сюда 8-значный код с сайта или команду /link КОД.\n\n/profile — профиль\n/notifications — уведомления и звук', { reply_markup: { keyboard: [['👤 Профиль', '🔔 Уведомления']], resize_keyboard: true } });
       } else if (!command) {
+        if (!/^\/(?:link|start)\b/i.test(msg.text.trim()) && forward?.(msg)) return;
         return send(msg.chat.id, 'Отправьте 8-значный код привязки из профиля на сайте или откройте /profile.');
       }
       await show(msg.chat.id, await get(msg.from.id));

@@ -113,6 +113,11 @@ module.exports = {
   telegramEnabled,
   telegramBotToken,
   telegramChatId,
+  telegramCommunityChatId: optional('TELEGRAM_COMMUNITY_CHAT_ID') || '@tomilo_lib_ru',
+  notifyFeedStats: parseBool(process.env.NOTIFY_FEED_STATS, true),
+  notifyCup: parseBool(process.env.NOTIFY_CUP, true),
+  cupEarlyDate: optional('CUP_EARLY_DATE'),
+  cupTime: parseTimeOfDay(process.env.CUP_TIME, '18:00'),
   telegramChaptersChatId,
   telegramChaptersThreadId,
   telegramAnimeChatId,
@@ -128,6 +133,8 @@ module.exports = {
   animeSiteUrl: (process.env.ANI_SITE_URL || 'https://tomilo-ani.ru').replace(/\/$/, ''),
   /** Базовый URL для картинок с сервера. По умолчанию = siteUrl. */
   imageBaseUrl: (process.env.IMAGE_BASE_URL || process.env.SITE_URL || 'https://tomilo-lib.ru').replace(/\/$/, ''),
+  /** CDN для загрузок и декораций пользователей. */
+  mediaBaseUrl: (process.env.MEDIA_BASE_URL || 'https://cdn.tomilo-lib.ru').replace(/\/$/, ''),
   /** Базовый URL для картинок из облака (например S3). Если задан, при относительном coverImage пробуем оба варианта. */
   imageCloudBaseUrl: process.env.IMAGE_CLOUD_BASE_URL
     ? String(process.env.IMAGE_CLOUD_BASE_URL).replace(/\/$/, '')

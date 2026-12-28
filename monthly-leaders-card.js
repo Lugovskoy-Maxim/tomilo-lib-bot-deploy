@@ -1,3 +1,4 @@
+const { drawWordmark } = require('./card-wordmark');
 const { createCanvas, loadImage, registerFont } = require('canvas');
 const fs = require('fs');
 const path = require('path');
@@ -16,10 +17,10 @@ class MonthlyLeadersCard {
       fontFamily: 'Exo 2',
       ...options,
     };
-    const fontPath = path.join(__dirname, 'fonts', 'Exo2[wght].ttf');
+    const fontPath = path.join(__dirname, 'fonts', 'Exo2-700.ttf');
     if (fs.existsSync(fontPath)) {
       try {
-        registerFont(fontPath, { family: this.options.fontFamily });
+        registerFont(fontPath, { family: this.options.fontFamily, weight: '700' });
       } catch (_) {
         // Canvas использует системный fallback, если шрифт уже зарегистрирован.
       }
@@ -53,7 +54,7 @@ class MonthlyLeadersCard {
     ctx.fillStyle = '#f6f7fb';
     ctx.font = `800 74px "${fontFamily}"`;
     ctx.fillText('Лидеры', 74, 198);
-    ctx.fillText('TOMILO LIB', 74, 278);
+    await drawWordmark(ctx, 'lib', 78, 223, 57);
     ctx.fillStyle = 'rgba(246,247,251,0.66)';
     ctx.font = `500 29px "${fontFamily}"`;
     ctx.fillText('Достижения, которые сделали период ярче', 78, 332);
@@ -166,9 +167,10 @@ class MonthlyLeadersCard {
       ctx.fillStyle = fill;
       ctx.fillRect(x, y, size, size);
       ctx.fillStyle = '#ffffff';
-      ctx.font = `800 58px "${this.options.fontFamily}"`;
+      ctx.font = `800 ${Math.round(size * .39)}px "${this.options.fontFamily}"`;
       ctx.textAlign = 'center';
-      ctx.fillText(this.initials(username), x + size / 2, y + 92);
+      ctx.textBaseline = 'middle';
+      ctx.fillText(this.initials(username), x + size / 2, y + size / 2, size * .82);
       ctx.textAlign = 'left';
     }
     ctx.restore();

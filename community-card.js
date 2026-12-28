@@ -1,4 +1,7 @@
-const { createCanvas } = require('canvas');
+const art = require('./digest-art');
+const { drawWordmark } = require('./card-wordmark');
+const { mediaCandidates } = require('./card-media');
+const { createCanvas, loadImage } = require('canvas');
 const MonthlyLeadersCard = require('./monthly-leaders-card');
 const { METRICS, storyCopy, resultLabel, plural } = require('./community-chronicle');
 
@@ -12,11 +15,40 @@ class CommunityCard extends MonthlyLeadersCard {
     ctx.fillText(this.ellipsize(ctx, String(value), maxWidth), x, y);
   }
 
+  async artwork(...sources) {
+    for (const url of new Set(sources.flatMap(mediaCandidates))) {
+      const image = await this.loadAvatar(url);
+      if (image) return image;
+    }
+    return null;
+  }
+
   async visual(user) {
-    return {
-      avatar: await this.loadAvatar(user.equippedDecorations?.avatar || user.avatarDecoration || user.avatar),
-      frame: await this.loadAvatar(user.equippedDecorations?.frame || user.avatarFrame),
-    };
+    const sources = u => [u.equippedDecorations?.avatar, u.avatarDecoration, u.avatar, u.avatar_url];
+    let [avatar, frame] = await Promise.all([
+      this.artwork(...sources(user)),
+      this.artwork(user.equippedDecorations?.frame, user.avatarFrame),
+    ]);
+    const id = user._id || user.id;
+    if (!avatar && /^[a-f0-9]{24}$/i.test(id)) {
+      try {
+        const base = this.options.apiUrl || process.env.API_URL || 'https://tomilo-lib.ru/api';
+        const res = await (this.options.fetcher || fetch)(base.replace(/\/$/, '') + '/users/' + id,
+          { signal: AbortSignal.timeout(4500) });
+        const data = res.ok && (await res.json()).data;
+        const profile = data?.user || data;
+        if (profile && String(profile._id || profile.id) === String(id) &&
+            profile.isProfilePublic !== false && profile.showStats !== false && !profile.isBanned) {
+          avatar = await this.artwork(...sources(profile));
+          frame ||= await this.artwork(profile.equippedDecorations?.frame, profile.avatarFrame);
+        }
+      } catch { /* The website's default avatar is bundled for offline use. */ }
+    }
+    if (!avatar) {
+      this.defaultAvatar ||= loadImage(require('node:path').join(__dirname, 'assets', 'ring_logo.png'));
+      return { avatar: await this.defaultAvatar, frame, isDefault: true };
+    }
+    return { avatar, frame };
   }
 
   async generate(story) {
@@ -25,19 +57,24 @@ class CommunityCard extends MonthlyLeadersCard {
     const accent = story.accent || '#ad9aff';
     ctx.fillStyle = '#0c0e18'; ctx.fillRect(0, 0, width, height);
     this.drawHalftone(ctx, width, height);
-    this.text(ctx, story.title, 68, 155, 94, '#f6f7fb', 800, 1060);
-    this.text(ctx, story.period?.startsWith('Пример оформления') ? story.period : storyCopy(story).subtitle, 74, 222, 29, '#bbc0d2', 500);
-
+    if (story.kind !== 'podium') {
+      this.text(ctx, story.title, 68, 145, 84, '#f6f7fb', 800, 1060);
+      this.text(ctx, story.subtitle || (story.period?.startsWith('Пример оформления') ? story.period : storyCopy(story).subtitle), 74, 214, 37, '#bbc0d2', 500);
+    }
     const visuals = [];
     for (const u of story.users) visuals.push(await this.visual(u));
-    if (story.kind === 'vote') await this.drawVote(ctx, story);
-    else if (story.kind === 'podium') this.drawPodium(ctx, story, visuals);
+    if (story.kind === 'moves') this.drawMoves(ctx, story, visuals);
+    else if (story.kind === 'totals') await art.totals(this, ctx, story);
+    else if (story.kind === 'gains') await art.gains(this, ctx, story);
+    else if (story.kind === 'cup') await this.drawCup(ctx, story);
+    else if (story.kind === 'vote') await this.drawVote(ctx, story);
+    else if (story.kind === 'podium') await art.podium(this, ctx, story, visuals);
     else if (story.kind === 'summary') this.drawSummary(ctx, story, visuals);
     else this.drawPerson(ctx, story, visuals[0]);
 
     ctx.strokeStyle = '#303547';
     ctx.beginPath(); ctx.moveTo(78, height - 135); ctx.lineTo(1122, height - 135); ctx.stroke();
-    this.text(ctx, 'TOMILO LIB', 78, height - 80, 30, '#f6f7fb', 800, 400);
+    await drawWordmark(ctx, 'lib', 78, height - 111, 42);
     this.text(ctx, 'ХРОНИКА СООБЩЕСТВА', 78, height - 42, 19, '#a7aec5', 600, 500);
     ctx.textAlign = 'right';
     this.text(ctx, story.date.split('-').reverse().join('.'), 1122, height - 80, 28, '#bbc0d2', 500, 400);
@@ -68,17 +105,32 @@ class CommunityCard extends MonthlyLeadersCard {
       this.text(ctx, 'Из обсуждений сообщества', 252, 1140, 27, '#bbc0d2', 500);
       return;
     }
-    if (visual?.avatar) {
-      ctx.save();
-      this.roundRect(ctx, 70, 300, 1060, 400, 24); ctx.clip();
+    ctx.save();
+    this.roundRect(ctx, 64, 272, 1072, 902, 52);
+    ctx.clip();
+    ctx.fillStyle = '#202439';
+    ctx.fillRect(64, 272, 1072, 902);
+    if (visual?.avatar && !visual.isDefault) {
       const img = visual.avatar, side = Math.min(img.width, img.height);
-      ctx.globalAlpha = 0.24;
-      ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 70, 0, 1060, 1060);
-      ctx.restore();
-    } else this.panel(ctx, 70, 300, 1060, 400, '#1e2233');
-    this.drawAvatar(ctx, visual?.avatar, visual?.frame, user.username, 105, 335, 300, accent);
-    this.text(ctx, user.username, 455, 475, 65, this.isPremium(user) ? '#f2d793' : '#f6f7fb', 800, 640);
-    this.text(ctx, story.metric, 459, 535, 32, '#d9dbea', 500, 620);
+      ctx.drawImage(img, (img.width-side)/2, (img.height-side)/2, side, side, 64, 160, 1072, 1072);
+    }
+    const shade = ctx.createLinearGradient(64, 650, 1136, 300);
+    shade.addColorStop(0, '#111525');
+    shade.addColorStop(0.65, 'rgba(17,21,37,.88)');
+    shade.addColorStop(1, 'rgba(17,21,37,.46)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(64, 272, 1072, 902);
+    ctx.restore();
+    this.drawAvatar(ctx, visual?.avatar, visual?.frame, user.username, 114, 342, 282, accent);
+    let size = 68;
+    do {
+      ctx.font = '800 ' + size + 'px "' + this.options.fontFamily + '"';
+      if (ctx.measureText(user.username).width <= 636) break;
+      size -= 2;
+    } while (size > 40);
+    this.text(ctx, user.username, 448, 480, size, this.isPremium(user) ? '#f2d793' : '#fff', 800, 636);
+    this.text(ctx, story.metric, 450, 546, 38, '#d9dbea', 500, 620);
+    this.panel(ctx, 116, 685, 968, 3, '#ffffff33', 1);
     if (story.kind === 'rise') {
       this.text(ctx, `+${Number(story.value).toLocaleString('ru-RU')}`, 68, 970, 245, accent, 800, 620);
       this.text(ctx, 'ПОЗИЦИЙ ВВЕРХ', 80, 1040, 34, '#f6f7fb', 700, 600);
@@ -87,38 +139,32 @@ class CommunityCard extends MonthlyLeadersCard {
       ctx.moveTo(1070, 790); ctx.lineTo(1070, 945); ctx.stroke();
       this.text(ctx, `№${story.fromRank} → №${story.toRank}`, 80, 1140, 64, '#f6f7fb', 800);
     } else {
-      this.panel(ctx, 70, 755, 1060, 325, accent);
-      this.text(ctx, Number(story.value).toLocaleString('ru-RU'), 105, 960, 192, '#171525', 800, 990);
-      this.text(ctx, resultLabel(story.value, story.category).slice(Number(story.value).toLocaleString('ru-RU').length + 1), 114, 1035, 47, '#171525', 700, 940);
-      this.text(ctx, storyCopy(story).footer, 80, 1150, 31, '#d9dbea', 500);
+      const number = Number(story.value).toLocaleString('ru-RU');
+      const unit = resultLabel(story.value, story.category).slice(number.length + 1);
+      const ranked = ['voice', 'spotlight'].includes(story.kind) && user.rank;
+      const limit = ranked ? 620 : 950;
+      let digits = 212;
+      while (digits > 40) {
+        ctx.font = '800 ' + digits + 'px "' + this.options.fontFamily + '"';
+        if (ctx.measureText(number).width <= limit) break;
+        digits -= 4;
+      }
+      this.text(ctx, number, 108, 947, digits, accent, 800, limit);
+      this.text(ctx, unit, 120, 1040, 60, '#fff', 600, 930);
+      if (ranked) {
+        ctx.textAlign = 'right';
+        this.text(ctx, '№' + user.rank, 1072, 937, 102, '#fff', 800, 316);
+        this.text(ctx, 'в рейтинге', 1072, 1002, 39, '#bbc0d2', 500, 320);
+        ctx.textAlign = 'left';
+      }
     }
-  }
-
-  drawPodium(ctx, story, visuals) {
-    const metric = METRICS[story.category.split(':')[0]];
-    const first = story.users[0];
-    this.panel(ctx, 70, 300, 1060, 400, '#ead09a');
-    this.text(ctx, '1', 94, 555, 225, '#332616', 800, 240);
-    this.drawAvatar(ctx, visuals[0]?.avatar, visuals[0]?.frame, first.username, 750, 360, 260, '#76521c');
-    this.text(ctx, first.username, 320, 435, 54, '#332616', 800, 410);
-    this.text(ctx, resultLabel(first[metric.key], story.category), 325, 520, 44, '#332616', 700, 410);
-    this.text(ctx, 'ПЕРВОЕ МЕСТО', 326, 610, 24, '#574326', 700, 400);
-    story.users.slice(1).forEach((u, i) => {
-      const x = 70 + i * 545, y = 755;
-      this.panel(ctx, x, y, 515, 435, i === 0 ? '#242b40' : '#342738');
-      this.text(ctx, String(u.rank), x + 28, y + 107, 94, '#d9dbea', 800, 130);
-      this.drawAvatar(ctx, visuals[i + 1]?.avatar, visuals[i + 1]?.frame, u.username, x + 285, y + 44, 170, story.accent);
-      this.text(ctx, u.username, x + 30, y + 298, 43, '#f6f7fb', 800, 455);
-      this.text(ctx, resultLabel(u[metric.key], story.category), x + 32, y + 362, 35, story.accent, 700, 455);
-    });
-    this.text(ctx, storyCopy(story).footer, 80, 1255, 28, '#bbc0d2', 500);
   }
 
   async drawVote(ctx, story) {
     const types = { card: 'Карточка', avatar: 'Аватар', frame: 'Рамка', background: 'Фон', badge: 'Значок' };
     const previews = [];
     for (const item of story.items) {
-      const image = await this.loadAvatar(item.imageUrl);
+      const image = await this.artwork(item.imageUrl);
       if (image) previews.push({ item, image });
       else console.warn(`Chronicle suggestion preview unavailable: ${item.name}`);
     }
@@ -147,6 +193,63 @@ class CommunityCard extends MonthlyLeadersCard {
     }
     this.text(ctx, 'Что хотите увидеть в магазине?', 78, 1090, 44, '#f6f7fb', 800);
     this.text(ctx, 'Проголосуйте по кнопке под постом', 80, 1145, 30, '#bbc0d2', 500);
+  }
+
+  drawMoves(ctx, story, visuals) {
+    const key = METRICS[story.category].key;
+    story.users.forEach((u,i) => {
+      const y = 282 + i * 307;
+      const gain = story.moving ? u.rankChange.week : 0;
+      const color = ['#76e0c3','#98bfff','#c8aeff'][i];
+      this.panel(ctx, 68, y, 1064, 278, '#1b2031', 36);
+      this.drawAvatar(ctx, visuals[i].avatar, visuals[i].frame, u.username, 106, y+49, 180, color);
+      this.text(ctx, u.username, 334, y+92, 54, '#ffffff', 800, 540);
+      this.text(ctx, resultLabel(u[key],story.category), 335, y+156, 37, '#d3daeb', 500, 530);
+      this.text(ctx, gain ? '№' + (u.rank + gain) + ' → №' + u.rank : 'Место в рейтинге', 335, y+223, 39, color, 700, 500);
+      ctx.textAlign = 'right';
+      this.text(ctx, (gain ? '+' : '№') + (gain || u.rank), 1087, y+169, 79, color, 800, 224);
+      ctx.textAlign = 'left';
+    });
+  }
+
+  async drawCup(ctx, { houses }) {
+    const sharp = require('sharp');
+    const asset = file => require('node:path').join(__dirname, 'assets', file);
+    const crests = await loadImage(await sharp(asset('house-crests.webp')).png().toBuffer());
+    const key = 'score';
+    for (const [i,h] of houses.entries()) {
+      const y = 266 + i * 233;
+      const rank = houses.findIndex(row => row.score === h.score) + 1;
+      const hall = await sharp(asset('background-' + h.id + '.webp'))
+        .resize(1080, 213, {fit:'cover', position:'centre'}).png().toBuffer();
+      ctx.save();
+      this.roundRect(ctx, 60, y, 1080, 213, 30);
+      ctx.clip();
+      ctx.drawImage(await loadImage(hall), 60, y);
+      const shade = ctx.createLinearGradient(60,0,1140,0);
+      shade.addColorStop(0,'rgba(8,10,18,.20)');
+      shade.addColorStop(.26,'rgba(8,10,18,.63)');
+      shade.addColorStop(.68,'rgba(8,10,18,.52)');
+      shade.addColorStop(1,'rgba(8,10,18,.84)');
+      ctx.fillStyle = shade;
+      ctx.fillRect(60,y,1080,213);
+      ctx.shadowColor = '#04050c';
+      ctx.shadowBlur = 12;
+      ctx.drawImage(crests, (h.id % 2)*180, Math.floor(h.id/2)*180, 180,180, 80,y+12,188,188);
+      this.text(ctx, '№' + rank, 283, y+86, 43, h.color, 800, 105);
+      this.text(ctx, h.name, 387, y+86, 54, '#fff', 800, 444);
+      ctx.textAlign = 'right';
+      this.text(ctx, h.score.toLocaleString('ru-RU'), 1095,y+86,64,h.color,800,255);
+      ctx.textAlign = 'left';
+      if (h.leader) {
+        this.text(ctx, h.leader.name, 286, y+149, 38, '#fff', 600, 570);
+        ctx.textAlign = 'right';
+        this.text(ctx, '+' + h.leader.points.toLocaleString('ru-RU'),1095,y+149,38,'#fff',600,230);
+      }
+      ctx.restore();
+      this.panel(ctx, 286, y+174, 807, 9, '#ffffff40', 4);
+      if (h.score) this.panel(ctx, 286, y+174, Math.max(9,807 * h.score / houses[0].score),9,h.color,4);
+    }
   }
 
   drawSummary(ctx, story, visuals) {

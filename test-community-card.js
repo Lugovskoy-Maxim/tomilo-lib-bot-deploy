@@ -36,3 +36,32 @@ test('voting showcases drop unavailable artwork instead of publishing empty slot
   for (const item of story.items) item.imageUrl = Buffer.from('invalid');
   await assert.rejects(card.generate(story), /No available suggestion previews/);
 });
+
+test('public profile supplies missing artwork, otherwise use the site default without initials', async () => {
+  const id = 'a'.repeat(24);
+  const avatar = await sharp({create:{width:64,height:64,channels:3,background:'red'}}).webp().toBuffer();
+  const profile = { _id:id, equippedDecorations:{avatar:{imageUrl:'https://cdn.tomilo-lib.ru/avatar.webp'}} };
+  const card = new CommunityCard({fetcher:async()=>Response.json({data:profile})});
+  const load = card.loadAvatar.bind(card);
+  card.loadAvatar = url => load(url === profile.equippedDecorations.avatar.imageUrl ? avatar : url);
+  const result = await card.visual({_id:id});
+  assert.equal(result.avatar.width,64);
+  profile.isProfilePublic=false;
+  const fallback = await card.visual({_id:id});
+  assert.ok(fallback.isDefault && fallback.avatar.width > 0);
+  assert.equal((await card.visual({})).avatar, fallback.avatar);
+});
+
+test('both evening formats and the morning leaderboard render PNG cards', async () => {
+  const card = new CommunityCard();
+  const base = {date:'2026-12-25',title:'Сводка',subtitle:'За неделю',users:[]};
+  const stories = [
+    {kind:'moves',category:'comments',moving:true,users:[{username:'Test',commentsCount:7,rank:2,rankChange:{week:3}}]},
+    {kind:'gains',houses:[{id:2,name:'Когтевран',score:123,delta:12,color:'#79dcc1'}]},
+    {kind:'totals',stats:[{label:'Прочитано глав',total:34510,count:100}]},
+  ];
+  for (const story of stories) {
+    const meta = await sharp(await card.generate({...base,...story})).metadata();
+    assert.deepEqual([meta.format,meta.width,meta.height],['png',1200,1350]);
+  }
+});

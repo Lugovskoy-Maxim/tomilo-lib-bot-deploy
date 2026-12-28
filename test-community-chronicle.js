@@ -137,3 +137,11 @@ test('Russian counters agree with their numbers', () => {
   assert.equal(resultLabel(21, 'ratings:week'), '21 оценка');
   assert.equal(resultLabel(30, 'streak:all'), '30 дней подряд');
 });
+
+test('podium caption reports the actual lead and handles a tie', () => {
+  const users = [1149,1125,979].map((chaptersRead,i)=>makeUser(String(i), {chaptersRead,rank:i+1}));
+  const story = {kind:'podium', title:'Тройка недели', category:'chaptersRead:week',users};
+  assert.match(storyCaption(story), /24 главы/);
+  users[1].chaptersRead = users[0].chaptersRead;
+  assert.match(storyCaption(story), /одинаковый результат/);
+});

@@ -1,3 +1,4 @@
+const { drawWordmark } = require('./card-wordmark');
 const { createCanvas, loadImage, registerFont } = require('canvas');
 const sharp = require('sharp');
 const fs = require('fs');
@@ -5,10 +6,10 @@ const path = require('path');
 
 const WIDTH = 1200;
 const HEIGHT = 630;
-const FONT_PATH = path.join(__dirname, 'fonts', 'Exo2[wght].ttf');
+const FONT_PATH = path.join(__dirname, 'fonts', 'Exo2-700.ttf');
 
 if (fs.existsSync(FONT_PATH)) {
-  try { registerFont(FONT_PATH, { family: 'Exo 2' }); } catch {}
+  try { registerFont(FONT_PATH, { family: 'Exo 2', weight: '700' }); } catch {}
 }
 
 function wrapText(ctx, value, maxWidth) {
@@ -52,8 +53,8 @@ async function generateAnimeUpdateCard({ poster, title, episodeNumber, episodeNa
 
   const background = ctx.createLinearGradient(380, 0, WIDTH, HEIGHT);
   background.addColorStop(0, '#172548');
-  background.addColorStop(0.48, '#38246f');
-  background.addColorStop(1, '#7e2f78');
+  background.addColorStop(0.48, '#191932');
+  background.addColorStop(1, '#30204a');
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, WIDTH, HEIGHT);
   drawGlow(ctx, 860, 95, 470, 'rgba(32, 205, 230, .30)');
@@ -76,7 +77,7 @@ async function generateAnimeUpdateCard({ poster, title, episodeNumber, episodeNa
   if (image) {
     ctx.fillStyle = '#171d36';
     ctx.fillRect(14, 14, 420, HEIGHT - 28);
-    const scale = Math.min(420 / image.width, (HEIGHT - 28) / image.height);
+    const scale = Math.max(420 / image.width, (HEIGHT - 28) / image.height);
     const width = image.width * scale;
     const height = image.height * scale;
     ctx.drawImage(image, 14 + (420 - width) / 2, 14 + (HEIGHT - 28 - height) / 2, width, height);
@@ -96,79 +97,40 @@ async function generateAnimeUpdateCard({ poster, title, episodeNumber, episodeNa
   ctx.fillRect(14, 14, 420, HEIGHT - 28);
   ctx.restore();
 
-  // Bright edge and floating light streaks give the layout an anime key-art feel.
-  ctx.strokeStyle = 'rgba(112, 239, 255, .92)';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(437, 50); ctx.lineTo(437, 580);
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,255,255,.16)';
-  ctx.lineWidth = 2;
-  for (let i = 0; i < 5; i += 1) {
-    ctx.beginPath();
-    ctx.moveTo(800 + i * 78, 0);
-    ctx.lineTo(570 + i * 78, HEIGHT);
-    ctx.stroke();
-  }
-  drawSpark(ctx, 1110, 110, 17, 'rgba(255,255,255,.9)');
-  drawSpark(ctx, 1015, 270, 9, 'rgba(113,239,255,.95)');
-
-  const panelX = 490;
-  ctx.save();
-  ctx.shadowColor = 'rgba(255, 68, 137, .45)';
-  ctx.shadowBlur = 22;
-  ctx.fillStyle = '#ff4f87';
-  ctx.beginPath();
-  ctx.roundRect(panelX, 48, 294, 58, 29);
-  ctx.fill();
-  ctx.restore();
-  ctx.fillStyle = '#fff';
-  ctx.font = '700 25px "Exo 2", sans-serif';
+  const x = 485;
   ctx.textBaseline = 'middle';
-  ctx.fillText('НОВАЯ СЕРИЯ', panelX + 26, 77);
+  await drawWordmark(ctx, 'ani', x, 54, 44);
+  ctx.fillStyle = '#ffffffab';
+  ctx.font = '500 29px "Exo 2", sans-serif';
+  ctx.fillText('Новая серия', 952, 76, 195);
+  ctx.fillStyle = '#ffffff30';
+  ctx.fillRect(x, 125, 660, 2);
 
-  ctx.fillStyle = 'rgba(220, 240, 255, .82)';
-  ctx.font = '600 20px "Exo 2", sans-serif';
-  ctx.fillText('TOMILO ANI  ·  СВЕЖИЕ ОБНОВЛЕНИЯ', panelX, 151, 625);
-
+  let size = 60, lines;
+  do {
+    ctx.font = '700 ' + size + 'px "Exo 2", sans-serif';
+    lines = wrapText(ctx, title || 'Новое аниме', 660);
+    if (lines.length <= 3 || size <= 42) break;
+    size -= 2;
+  } while (true);
   ctx.fillStyle = '#fff';
-  ctx.font = '700 51px "Exo 2", sans-serif';
-  ctx.shadowColor = 'rgba(8, 12, 30, .38)';
-  ctx.shadowBlur = 12;
-  const titleLines = wrapText(ctx, title || 'Новое аниме', 650).slice(0, 3);
-  let titleY = 238;
-  for (const line of titleLines) {
-    ctx.fillText(line, panelX, titleY, 660);
-    titleY += 62;
+  lines.slice(0, 3).forEach((line, i) => {
+    if (i === 2 && lines.length > 3) line += '…';
+    ctx.fillText(line, x, 265 + (i - (Math.min(lines.length, 3)-1)/2) * (size+10), 660);
+  });
+  ctx.fillStyle = '#9cf0ff';
+  ctx.font = '700 58px "Exo 2", sans-serif';
+  ctx.fillText('Серия ' + episodeNumber, x, 448, 650);
+  ctx.fillStyle = '#fff';
+  ctx.font = '500 33px "Exo 2", sans-serif';
+  const subtitle = String(episodeName || '').trim();
+  const generic = /^(?:episode|серия|эпизод)\s*#?([\d.]+)$/i.exec(subtitle);
+  if (!generic || generic[1] !== String(episodeNumber)) {
+    ctx.fillText(subtitle.slice(0, 58), x, 518, 660);
   }
-  ctx.shadowBlur = 0;
-
-  const badgeY = Math.max(420, titleY + 5);
-  ctx.fillStyle = 'rgba(255,255,255,.96)';
-  ctx.beginPath();
-  ctx.roundRect(panelX, badgeY, 315, 78, 18);
-  ctx.fill();
-  ctx.fillStyle = '#32225f';
-  ctx.font = '700 37px "Exo 2", sans-serif';
-  ctx.fillText(`СЕРИЯ ${episodeNumber}`, panelX + 22, badgeY + 39, 275);
-
-  const footerY = Math.min(585, badgeY + 116);
-  if (episodeName) {
-    ctx.fillStyle = 'rgba(255,255,255,.94)';
-    ctx.font = '500 23px "Exo 2", sans-serif';
-    ctx.fillText(String(episodeName).slice(0, 64), panelX, footerY, 625);
-  }
-  if (sourceLabel) {
-    ctx.fillStyle = 'rgba(185, 239, 255, .88)';
-    ctx.font = '500 17px "Exo 2", sans-serif';
-    ctx.fillText(String(sourceLabel).slice(0, 72), panelX, 606, 625);
-  }
-
-  ctx.strokeStyle = 'rgba(255,255,255,.58)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(3, 3, WIDTH - 6, HEIGHT - 6, 32);
-  ctx.stroke();
+  ctx.fillStyle = '#c9c4e7';
+  ctx.font = '500 26px "Exo 2", sans-serif';
+  ctx.fillText(String(sourceLabel || '').slice(0, 54), x, 578, 660);
   return canvas.toBuffer('image/jpeg', { quality: 0.9 });
 }
 
