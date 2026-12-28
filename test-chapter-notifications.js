@@ -133,3 +133,44 @@ test('new title uses the original portrait and a two-line caption for a batch', 
   assert.equal(chapterCaption('Вторая жизнь злодейки', '1–2', [], { count: 2, debut: true }),
     '🔥 Новый тайтл «Вторая жизнь злодейки»! <b>Главы 1–2</b>\nНажмите кнопку ниже, чтобы начать чтение 👇');
 });
+
+test('rich releases keep the URL inside the post through edits and forwards', async () => {
+  const { args, calls } = fixture();
+  args.rich = true;
+  let rich;
+  args.bot._request = async (method, { formData }) => {
+    calls.push([method]);
+    assert.equal(formData.chat_id, '-1');
+    assert.equal(formData.reply_markup, undefined);
+    assert.deepEqual(formData.cover.value, args.photoPayload);
+    rich = JSON.parse(formData.rich_message);
+    assert.deepEqual(rich.blocks.map(b => b.type), ['photo', 'paragraph', 'buttons']);
+    assert.equal(rich.blocks[0].photo.media, 'attach://cover');
+    assert.deepEqual(rich.blocks[2].buttons, args.opts.reply_markup.inline_keyboard[0]);
+    if (method === 'editMessageText') assert.equal(formData.message_id, '77');
+    return { message_id: 77, rich_message: rich };
+  };
+  args.bot.forwardMessage = async (to, from, id, options) => {
+    assert.equal(id, 77);
+    assert.equal(options.message_thread_id, 44);
+    calls.push(['forward']);
+    return { message_id: 80 + calls.length, rich_message: rich };
+  };
+  args.text = '🔥 <b>Глава 121</b> «A &amp; B &lt;b&gt;»';
+  await syncChapterMessages(args);
+  assert.deepEqual(rich.blocks[1].text, ['🔥 ', { type: 'bold', text: 'Глава 121' }, ' «A & B <b>»']);
+  await syncChapterMessages(args);
+  await syncChapterMessages({ ...args, text: 'Главы 121–123, 123.5' });
+  assert.deepEqual(calls.map(c => c[0]), ['sendRichMessage', 'forward', 'editMessageText', 'forward', 'delete']);
+});
+
+test('rich messages without cover keep the reading and hidden guide links', async () => {
+  const { publishRichChapter } = require('./rich-chapter');
+  const { readingButton } = require('./reading-card');
+  const opts = readingButton('https://tomilo-lib.ru', 'demo', 'chapter-id', 'https://t.me/guide');
+  const bot = { _request: (_, { formData }) => JSON.parse(formData.rich_message).blocks };
+  const blocks = await publishRichChapter(bot, { chatId: 1, text: 'Глава', opts });
+  assert.deepEqual(blocks.map(b => b.type), ['paragraph', 'buttons', 'buttons']);
+  assert.ok(blocks[1].buttons[0].url.endsWith('/chapter/chapter-id'));
+  assert.equal(blocks[2].buttons[0].url, 'https://t.me/guide');
+});

@@ -1415,7 +1415,7 @@ async function run() {
         console.log("Image URLs:", imageUrls[0].slice(0, 80) + "…");
       // Preserve the publisher's cover for every Telegram release, including debuts and batches.
       const photoPayload = await originalCover(imageUrls, fetchImageBuffer);
-      const telegramText = chapterCaption(titleName, event.label, [
+      const telegramText = chapterCaption(titleName, formatRanges(groupIntoRanges(event.numbers), event.count), [
         parseInt(finalTitleInfo.ageLimit, 10) >= 18 && "🔞 18+",
         bundle.isHiddenChapter && "🔒 Включите скрытые главы в настройках профиля.",
         updateHighlight === "premium" && "⭐ Премиум-доступ. Условия открытия указаны на сайте.",
@@ -1455,6 +1455,7 @@ async function run() {
         await syncChapterMessages({
           state, key, today, destinations, chapters: chaptersToShow,
           photoPayload, text: telegramText, opts, bot, sendPhotoOrMessage, waitForMessageSlot,
+          rich: true, onPublished: addRandomPostReaction,
           persist: () => saveState(config.statePath, state),
         });
         if (milestoneNumbers.length > 0) {

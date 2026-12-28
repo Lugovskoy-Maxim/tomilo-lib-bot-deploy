@@ -1,3 +1,4 @@
+const { publishRichChapter } = require('./rich-chapter');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -51,7 +52,9 @@ async function forwardChapter({ state, storageKey, existing, source, target, tod
     });
     if (!result?.message_id) throw new Error('No message_id returned for chapter forward');
     const markup = opts.reply_markup;
+    const richRows = result.rich_message?.blocks?.filter(block => block.type === 'buttons');
     const needsButtons = markup?.inline_keyboard?.some((row, i) => row.some((button, j) =>
+      richRows?.[i]?.buttons?.[j]?.url !== button.url &&
       result.reply_markup?.inline_keyboard?.[i]?.[j]?.url !== button.url));
     saved = {
       ...target, date: today, messageId: result.message_id, forwardedFrom: source.messageId,
@@ -84,10 +87,10 @@ async function forwardChapter({ state, storageKey, existing, source, target, tod
 }
 
 async function syncChapterMessages({ state, key, today, destinations, chapters,
-  photoPayload, text, opts, bot, sendPhotoOrMessage, waitForMessageSlot, persist }) {
+  photoPayload, text, opts, bot, sendPhotoOrMessage, waitForMessageSlot, persist, rich = false, onPublished }) {
   state.telegramTitleMessages ||= {};
   // Одинаковый формат для обоих получателей, включая лимиты Telegram.
-  const photo = photoPayload && text.length <= 1024 ? photoPayload : null;
+  const photo = photoPayload && (rich || text.length <= 1024) ? photoPayload : null;
   const photoHash = photo && createHash('sha256').update(photo).digest('hex');
   const fingerprint = createHash('sha256').update(text)
     .update(JSON.stringify(opts.reply_markup || {}))
@@ -113,7 +116,10 @@ async function syncChapterMessages({ state, key, today, destinations, chapters,
       const editOpts = { ...sendOpts, chat_id: target.chatId, message_id: existing.messageId };
       try {
         await waitForMessageSlot();
-        if (Buffer.isBuffer(photo) && existing.photoHash !== photoHash) {
+        if (existing.rich) {
+          result = await publishRichChapter(bot, { chatId: target.chatId, messageId: existing.messageId,
+            photoPayload: photo, text, opts: sendOpts });
+        } else if (Buffer.isBuffer(photo) && existing.photoHash !== photoHash) {
           const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tomilo-card-'));
           try {
             const file = path.join(dir, 'cover.jpg');
@@ -144,24 +150,30 @@ async function syncChapterMessages({ state, key, today, destinations, chapters,
       }
     }
     if (!result) {
-      result = await sendPhotoOrMessage({ photoPayload: photo, text, opts: sendOpts,
-        chatId: target.chatId,
-        fileOpts: Buffer.isBuffer(photo) ? { filename: 'cover.jpg', contentType: 'image/jpeg' } : undefined });
+      if (rich) {
+        await waitForMessageSlot();
+        result = await publishRichChapter(bot, { chatId: target.chatId, photoPayload: photo, text, opts: sendOpts });
+      } else {
+        result = await sendPhotoOrMessage({ photoPayload: photo, text, opts: sendOpts,
+          chatId: target.chatId,
+          fileOpts: Buffer.isBuffer(photo) ? { filename: 'cover.jpg', contentType: 'image/jpeg' } : undefined });
+      }
       if (!result?.message_id) throw new Error('No message_id returned');
-      hasPhoto = Array.isArray(result.photo) && result.photo.length > 0;
+      hasPhoto = rich ? !!photo : Array.isArray(result.photo) && result.photo.length > 0;
       const previousId = existing?.messageId;
       state.telegramTitleMessages[storageKey] = {
-        messageId: result.message_id, ...target, date: today, hasPhoto, chapters, fingerprint, photoHash,
+        messageId: result.message_id, ...target, date: today, hasPhoto, chapters, fingerprint, photoHash, rich,
       };
       // Сохраняем доставку до следующего чата и необязательной очистки старого поста.
       persist();
+      if (rich) await onPublished?.(result, target.chatId);
       if (previousId && previousId !== result.message_id) {
         try { await bot.deleteMessage(target.chatId, previousId); }
         catch (error) { console.warn('Old title post cleanup failed:', error.message); }
       }
     } else {
       state.telegramTitleMessages[storageKey] = {
-        messageId: result.message_id || existing.messageId, ...target, date: today, hasPhoto, chapters, fingerprint, photoHash,
+        messageId: result.message_id || existing.messageId, rich: existing.rich, ...target, date: today, hasPhoto, chapters, fingerprint, photoHash,
       };
       persist();
     }
