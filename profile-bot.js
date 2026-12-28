@@ -16,11 +16,12 @@ function profileText(info) {
 }
 function profileKeyboard(info, siteUrl) {
   const rows = [];
+  if (siteUrl.startsWith('https://')) rows.push([{ text: '📚 Моя библиотека', style: 'primary', web_app: { url: siteUrl + '/telegram' } }]);
   if (info.linked) {
-    rows.push([{ text: info.notificationsEnabled !== false ? '🔕 Выключить уведомления' : '🔔 Включить уведомления', callback_data: `profile:enabled:${info.notificationsEnabled !== false ? 0 : 1}` }]);
-    rows.push([{ text: info.soundEnabled !== false ? '🔇 Выключить звук' : '🔊 Включить звук', callback_data: `profile:sound:${info.soundEnabled !== false ? 0 : 1}` }]);
+    rows.push([{ style: info.notificationsEnabled === false ? 'success' : 'danger', text: info.notificationsEnabled !== false ? '🔕 Выключить уведомления' : '🔔 Включить уведомления', callback_data: `profile:enabled:${info.notificationsEnabled !== false ? 0 : 1}` }]);
+    rows.push([{ style: info.soundEnabled === false ? 'success' : 'danger', text: info.soundEnabled !== false ? '🔇 Выключить звук' : '🔊 Включить звук', callback_data: `profile:sound:${info.soundEnabled !== false ? 0 : 1}` }]);
   }
-  rows.push([{ text: info.linked ? 'Профиль на сайте' : 'Привязать профиль', url: `${siteUrl}/profile?tab=settings&section=telegram` }]);
+  rows.push([{ style: 'primary', text: info.linked ? 'Профиль на сайте' : 'Привязать профиль', url: `${siteUrl}/profile?tab=settings&section=telegram` }]);
   return { inline_keyboard: rows };
 }
 function setupProfileBot(bot, { forward, apiFetch, config, waitForMessageSlot = async () => {} }) {
@@ -41,9 +42,6 @@ function setupProfileBot(bot, { forward, apiFetch, config, waitForMessageSlot = 
   async function onMessage(msg) {
     if (!privateChat(msg, msg.from) || typeof msg.text !== 'string') return;
     try {
-      if (msg.text === '👤 Профиль' || msg.text === '🔔 Уведомления') {
-        return show(msg.chat.id, await get(msg.from.id));
-      }
       const command = msg.text.trim().match(/^\/(start|link|profile|notifications|status|help)(?:@\w+)?(?:\s+(.*))?$/i);
       const name = command?.[1].toLowerCase();
       const argument = command?.[2]?.trim() || '';
@@ -55,11 +53,13 @@ function setupProfileBot(bot, { forward, apiFetch, config, waitForMessageSlot = 
           : plainCode;
       if (code) {
         await apiFetch('/telegram/bot/link', { method: 'POST', body: JSON.stringify({ code: code.toUpperCase(), telegramUserId: msg.from.id, chatId: msg.chat.id, username: msg.from.username }) });
-        await send(msg.chat.id, '✅ Профиль привязан. Здесь будут приходить персональные уведомления о новых главах в закладках.', { reply_markup: { keyboard: [['👤 Профиль', '🔔 Уведомления']], resize_keyboard: true } });
+        await send(msg.chat.id, '✅ Профиль привязан. Здесь будут приходить персональные уведомления о новых главах в закладках.', { reply_markup: { remove_keyboard: true } });
       } else if (name === 'link') {
         return show(msg.chat.id, { linked: false });
+      } else if (['👤 Профиль', '🔔 Уведомления'].includes(msg.text.trim())) {
+        await send(msg.chat.id, 'Настройки теперь под сообщением профиля.', { reply_markup: { remove_keyboard: true } });
       } else if (name === 'start' || name === 'help') {
-        await send(msg.chat.id, 'Tomilo Lib\n\nЧтобы привязать аккаунт, отправьте сюда 8-значный код с сайта или команду /link КОД.\n\n/profile — профиль\n/notifications — уведомления и звук', { reply_markup: { keyboard: [['👤 Профиль', '🔔 Уведомления']], resize_keyboard: true } });
+        await send(msg.chat.id, 'Tomilo Lib\n\nЧтобы привязать аккаунт, отправьте сюда 8-значный код с сайта или команду /link КОД.\n\n/profile — профиль\n/notifications — уведомления и звук', { reply_markup: { remove_keyboard: true } });
       } else if (!command) {
         if (!/^\/(?:link|start)\b/i.test(msg.text.trim()) && forward?.(msg)) return;
         return send(msg.chat.id, 'Отправьте 8-значный код привязки из профиля на сайте или откройте /profile.');

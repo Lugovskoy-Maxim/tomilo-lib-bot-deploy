@@ -236,5 +236,5 @@ module.exports = {
 
   /** Использовать улучшенные обложки с информацией о сайте */
   cardTheme: process.env.CHAPTER_CARD_THEME === 'dark' ? 'dark' : 'light',
-  useEnhancedCovers: parseBool(process.env.USE_ENHANCED_COVERS, true),
+  useEnhancedCovers: parseBool(process.env.USE_ENHANCED_COVERS, false),
 };

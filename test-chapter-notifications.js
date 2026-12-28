@@ -104,3 +104,9 @@ test('deduplicates identical destinations but keeps separate topics', () => {
   assert.equal(chapterDestinations({ telegramChatId: '-1', telegramChaptersChatId: '-1' }).length, 1);
   assert.equal(chapterDestinations({ telegramChatId: '-1', telegramChaptersChatId: '-1', telegramChaptersThreadId: 44 }).length, 2);
 });
+test('reading button falls back to title and keeps hidden guide', () => {
+  const { readingButton } = require('./reading-card');
+  const rows = readingButton('https://example.org/', 'a b', null, 'https://t.me/guide').reply_markup.inline_keyboard;
+  assert.equal(rows[0][0].url, 'https://example.org/titles/a%20b');
+  assert.equal(rows[1][0].url, 'https://t.me/guide');
+});

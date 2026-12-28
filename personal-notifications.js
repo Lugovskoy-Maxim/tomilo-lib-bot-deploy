@@ -8,35 +8,18 @@ const { waitForMessageSlot } = require('./message-rate-limiter');
 // несуществующий маршрут каждые несколько минут и не засоряем лог.
 let personalQueueUnsupported = false;
 
-function escapeHtml(s) {
-  if (!s) return '';
-  return String(s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-}
-
-function siteButton(siteUrl, titleSlug, chapterId) {
-  const path = titleSlug
-    ? `${siteUrl}/titles/${titleSlug}/chapter/${chapterId}`
-    : `${siteUrl}`;
-  return {
-    reply_markup: {
-      inline_keyboard: [[{ text: 'Читать на сайте ↗', url: path }]],
-    },
-  };
-}
+const { readingButton, chapterCaption } = require('./reading-card');
 
 function formatPersonalChapterMessage(item) {
-  const title = escapeHtml(item.titleName || 'Тайтл');
-  const chapterNum = item.chapterNumber ?? '?';
-  const lines = [
-    '<b>✨ Новая глава в закладках</b>',
-    '',
-    `<b>${title}</b>`,
-    `<b>📖 Глава ${escapeHtml(String(chapterNum))}</b>`,
-  ];
-  return lines.join('\n');
+  const details = [];
+  const freeAt = Date.parse(item.freeAt);
+  if (item.isPaid && (!Number.isFinite(freeAt) || freeAt > Date.now())) {
+    const access = ['🔒 Premium'];
+    if (Number.isFinite(freeAt)) access.push('бесплатно с ' + new Date(freeAt).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' }));
+    if (Number(item.unlockPrice) > 0) access.push('открыть за ' + Number(item.unlockPrice) + ' монет');
+    details.push(access.join(' · '));
+  }
+  return chapterCaption(item.titleName, item.chapterNumber, details);
 }
 
 function getImageUrls(coverImage) {
@@ -130,9 +113,9 @@ async function sendPersonalNotification(bot, item) {
   const text = formatPersonalChapterMessage(item);
   const opts = {
     parse_mode: 'HTML',
-    disable_web_page_preview: true,
+
     disable_notification: item.soundEnabled === false,
-    ...siteButton(config.siteUrl, item.titleSlug, item.chapterId),
+    ...readingButton(config.siteUrl, item.titleSlug || item.titleId, item.chapterId),
   };
   const imageUrls = getImageUrls(item.coverImage);
   const photoPayload = imageUrls.length
@@ -159,7 +142,7 @@ async function sendPersonalNotification(bot, item) {
   }
 
   await waitForMessageSlot();
-  await bot.sendMessage(item.chatId, text, opts);
+  await bot.sendMessage(item.chatId, text, { ...opts, link_preview_options: JSON.stringify({ is_disabled: true }) });
   return true;
 }
 

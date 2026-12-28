@@ -5,6 +5,7 @@ const path = require("path");
 const dns = require("dns");
 const config = require("./config");
 const { loadState, saveState } = require("./state");
+const { readingButton, chapterCaption } = require("./reading-card");
 const { chapterDestinations, dailyChapterMessages, syncChapterMessages } = require("./chapter-notifications");
 const { chapterEvent } = require('./chapter-event');
 const { fetchChapterUpdates } = require("./chapter-updates");
@@ -701,6 +702,9 @@ function formatChapterMessage(chapters, titleName, titleInfo = {}, opts = {}) {
     batch: '🔥 Новые главы',
     milestone: milestoneLine ? '' : '👑 Юбилейная глава',
   }[opts.event?.kind];
+  if (!isNewTitleOnSite && !isPlural && !opts.isHiddenChapter && uh !== "went_free") {
+    return chapterCaption(title, chaptersArr[0].chapterNumber, [ageStr, special, accessHint, milestoneLine]);
+  }
   const lines = [
     titleLine,
     ...(special && !uh && !opts.isHiddenChapter ? ['<b>' + special + '</b>'] : []),
@@ -712,15 +716,6 @@ function formatChapterMessage(chapters, titleName, titleInfo = {}, opts = {}) {
     ...(isNewTitleOnSite && descLine ? [descLine] : []),
   ].filter((line) => line !== undefined && line !== null);
   return lines.join("\n");
-}
-
-function siteButton(siteUrl, titleSlug, hiddenGuideUrl = null) {
-  const url = `${siteUrl}/titles/${titleSlug || ""}`;
-  const rows = [[{ text: "Читать на сайте ↗", url }]];
-  if (hiddenGuideUrl) rows.push([{ text: "Как открыть скрытые главы ↗", url: hiddenGuideUrl }]);
-  return {
-    reply_markup: { inline_keyboard: rows },
-  };
 }
 
 function hiddenChaptersGuidePostUrl(state) {
@@ -895,6 +890,7 @@ function mergeChapters(existing, newChapters) {
   for (const c of newChapters) {
     byNum.set(c.chapterNumber, {
       chapterNumber: c.chapterNumber,
+      chapterId: c.chapterId,
       releaseDate: c.releaseDate,
     });
   }
@@ -1341,6 +1337,8 @@ async function run() {
       : null;
     const newChapters = numsToNotify.map((chapterNumber) => ({
       chapterNumber,
+      chapterId: row.latestChapterNumber != null && Number(row.latestChapterNumber) === chapterNumber
+        ? row.latestChapterId : undefined,
       releaseDate: lastIso,
     }));
     const highlight =
@@ -1506,7 +1504,8 @@ async function run() {
       const latestChapterNumber = chaptersToShow[chaptersToShow.length - 1]?.chapterNumber;
       // Nightly cache contains only normal chapter artwork. Never reuse it for event cards.
       const cacheable = event.kind === 'single' && !event.free;
-      const cachedPhoto = config.useEnhancedCovers && cacheable
+      const usePoster = config.useEnhancedCovers && (!cacheable || parseInt(finalTitleInfo.ageLimit, 10) >= 18);
+      const cachedPhoto = usePoster && cacheable
         ? readCachedCover(titleSlug, titleName, latestChapterNumber, finalTitleInfo.ageLimit)
         : null;
       let photoPayload = cachedPhoto;
@@ -1533,7 +1532,7 @@ async function run() {
       }
       // Даже если исходная обложка недоступна, отправляем фирменную карточку,
       // а не текст без изображения.
-      if (config.useEnhancedCovers && !cachedPhoto) {
+      if (config.useEnhancedCovers && (usePoster || !sourceCover) && !cachedPhoto) {
         try {
           photoPayload = await postImageGenerator.generateTitleCover({
             ...finalTitleInfo, event, views:eventTitle.views, averageRating:eventTitle.averageRating,
@@ -1552,9 +1551,10 @@ async function run() {
       }
       const opts = {
         parse_mode: "HTML",
-        ...siteButton(
+        ...readingButton(
           config.siteUrl,
           titleSlug,
+          chaptersToShow.length === 1 ? chaptersToShow[0].chapterId : null,
           bundle.isHiddenChapter ? hiddenChaptersGuidePostUrl(state) : null,
         ),
       };
@@ -1677,7 +1677,7 @@ async function run() {
             ].join("\n");
             await sendMessageSafe(text, {
               parse_mode: "HTML",
-              ...siteButton(config.siteUrl, slug),
+              ...readingButton(config.siteUrl, slug),
             });
             await sendMaxBroadcast(text, slug);
             console.log(`Posted (daily views): ${name} +${delta}`);

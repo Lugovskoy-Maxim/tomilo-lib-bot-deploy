@@ -36,7 +36,17 @@ test('foreign callback cannot change settings', async () => {
   const f = fixture(); await f.onCallback({ id: 'query', from: { id: 99 }, message: message(''), data: 'profile:enabled:0' });
   assert.ok(f.calls.every(c => c[0] !== 'api'));
 });
-test('unlinked profile has only link button and names are plain text', () => {
-  assert.equal(profileKeyboard({ linked: false }, 'https://tomilo-lib.ru').inline_keyboard.length, 1);
+test('unlinked profile offers library and link and names are plain text', () => {
+  assert.equal(profileKeyboard({ linked: false }, 'https://tomilo-lib.ru').inline_keyboard.length, 2);
   assert.match(profileText({ linked: true, username: '<reader>_*' }), /<reader>_\*/);
 });
+for (const input of ['/start', '👤 Профиль', '🔔 Уведомления']) {
+  test('migrates reply keyboard to inline settings: ' + input, async () => {
+    const f = fixture();
+    await f.onMessage(message(input));
+    const replies = f.calls.filter(c => c[0] === 'send').map(c => c[3].reply_markup);
+    assert.deepEqual(replies[0], { remove_keyboard: true });
+    assert.equal(replies[1].inline_keyboard[0][0].web_app.url, 'https://tomilo-lib.ru/telegram');
+    assert.deepEqual(replies[1].inline_keyboard.map(([b]) => b.style), ['primary', 'success', 'danger', 'primary']);
+  });
+}
